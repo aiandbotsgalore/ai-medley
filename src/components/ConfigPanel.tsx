@@ -324,7 +324,10 @@ export default function ConfigPanel({
   const update = (partial: Partial<MedleyConfig>) => {
     const next = { ...local, ...partial };
     setLocal(next);
-    onUpdate(next);
+  };
+  const saveChanges = () => {
+    onUpdate(local);
+    onClose();
   };
   const selectedTracks = library.filter((track) => selectedTrackIds.includes(track.id));
 
@@ -341,7 +344,15 @@ export default function ConfigPanel({
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not save API key");
-      update({ openrouterApiKey: SERVER_MANAGED_API_KEY });
+      const credentialConfig = {
+        ...config,
+        openrouterApiKey: SERVER_MANAGED_API_KEY,
+      };
+      onUpdate(credentialConfig);
+      setLocal((current) => ({
+        ...current,
+        openrouterApiKey: SERVER_MANAGED_API_KEY,
+      }));
       setKeySaveState("saved");
     } catch (error: any) {
       setKeySaveError(error.message || "Could not save API key");
@@ -414,14 +425,19 @@ export default function ConfigPanel({
         className="bg-[#111] border border-[#333] rounded-2xl w-full max-w-2xl mx-3 shadow-2xl max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/10 shrink-0 bg-[#131313]">
-          <h2 id="configuration-title" className="text-[15px] font-bold text-white uppercase tracking-wider">
-            Configuration
-          </h2>
+          <div>
+            <h2 id="configuration-title" className="text-lg font-semibold text-[var(--text-primary)]">
+              Mix settings
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Changes are applied only when you choose Save changes.
+            </p>
+          </div>
           <button
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
-            aria-label="Close configuration"
+            aria-label="Cancel settings changes"
             className="w-11 h-11 flex items-center justify-center rounded text-[#AAA] hover:text-white"
           >
             <X className="w-5 h-5" />
@@ -432,11 +448,12 @@ export default function ConfigPanel({
 
         {local.modelMode === "manual" ? (
           <div className="mb-5 border border-amber-400/25 bg-amber-400/5 rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-widest text-amber-200 font-semibold">
-              Manual configuration is active
+            <div className="text-sm font-semibold text-amber-100">
+              Manual Model mode
             </div>
-            <p className="mt-1 text-[10px] text-[#BBB]">
-              Switch to the streamlined automatic mix to use the server-managed OpenRouter route.
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+              You choose the provider and model. Optional cloud audio analysis
+              follows the permission below.
             </p>
             <button
               type="button"
@@ -449,27 +466,28 @@ export default function ConfigPanel({
                   manualCapabilityMode: "contained",
                 })
               }
-              className="mt-3 min-h-11 px-3 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#8BEAF2] hover:text-white hover:border-[#00F0FF]/70 transition-colors"
+              className="mt-3 min-h-11 rounded-lg border border-[var(--signal-verified)]/35 bg-[var(--signal-verified)]/5 px-3 text-xs font-semibold text-[var(--signal-verified)] hover:border-[var(--signal-verified)]/70 hover:text-white"
             >
-              Use recommended automatic mix
+              Use recommended Automatic mode
             </button>
           </div>
         ) : (
-          <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-widest text-[#8BEAF2] font-semibold">
-              Automatic mix
+          <div className="mb-5 border border-[var(--signal-verified)]/20 bg-[var(--signal-verified)]/[0.04] rounded-lg p-3">
+            <div className="text-sm font-semibold text-[var(--text-primary)]">
+              Automatic Specialist Team
             </div>
-            <p className="mt-1 text-[10px] text-[#AAA]">
-              OpenRouter routes the configured arrangement model and whole-mix
-              reviewer; a separate OpenRouter model handles targeted follow-up
-              reviews. Rendering stays local.
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+              Audio analysis and rendering stay local. OpenRouter chooses among
+              locally measured arrangements and reviews only rendered draft
+              audio.
             </p>
-            <p className="mt-2 text-[10px] text-amber-100/80">
-              Automatic review sends the rendered candidate through OpenRouter.
-              If it finds a problem, only the affected registered transition
-              previews are sent for follow-up; original library tracks stay
-              local.
-            </p>
+            <button
+              type="button"
+              onClick={() => update({ modelMode: "manual" })}
+              className="mt-3 min-h-11 rounded-lg border border-white/15 px-3 text-xs font-semibold text-[var(--text-secondary)] hover:border-white/30 hover:text-white"
+            >
+              Switch to Manual Model mode
+            </button>
           </div>
         )}
 
@@ -637,7 +655,9 @@ export default function ConfigPanel({
               ? " A server-managed credential is available."
               : ""}
           </div>
-          {local.modelMode === "manual" && local.provider === "openrouter" && (
+          {(local.modelMode === "automatic" ||
+            (local.modelMode === "manual" &&
+              local.provider === "openrouter")) && (
             <>
             <div className="mt-2 flex items-center gap-3">
               <button
@@ -684,14 +704,16 @@ export default function ConfigPanel({
 
         {local.modelMode === "automatic" && (
           <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
-            <div className="text-[10px] uppercase tracking-widest text-[#8BEAF2] font-semibold">
-              Automatic route: OpenRouter
+            <div className="text-sm font-semibold text-[var(--text-primary)]">
+              Arrangement model
             </div>
-            <p className="mt-1 text-[10px] text-[#AAA]">
-              Every Automatic AI request uses OpenRouter. Gemini 3.1 Pro handles arrangement and the whole-mix review; Gemini 3.5 Flash handles targeted review.
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
+              Automatic sends constrained arrangement and rendered-draft review
+              requests through OpenRouter. Rendering and source analysis remain
+              local.
             </p>
             <label htmlFor="automatic-openrouter-fallback-model" className="block mt-3 text-[10px] text-[#AAA] mb-1">
-              Arrangement model
+              OpenRouter model
             </label>
             <select
               id="automatic-openrouter-fallback-model"
@@ -703,56 +725,6 @@ export default function ConfigPanel({
                 <option key={model.id} value={model.id}>{model.label}</option>
               ))}
             </select>
-            <label htmlFor="automatic-openrouter-api-key" className="block mt-3 text-[10px] text-[#AAA] mb-1">
-              OpenRouter API Key
-            </label>
-            <input
-              id="automatic-openrouter-api-key"
-              type="password"
-              value={local.openrouterApiKey === SERVER_MANAGED_API_KEY ? "" : local.openrouterApiKey}
-              onChange={(event) => update({ openrouterApiKey: event.target.value })}
-              placeholder="sk-or-v1-..."
-              className="w-full min-h-11 bg-[#0A0A0A] border border-[#444] rounded-lg px-3 py-2.5 text-[11px] text-[#CCC] placeholder:text-[#888] focus:border-[#00F0FF]/50 focus:outline-none"
-            />
-            <p className="mt-1 text-[9px] text-[#555]">
-              {local.openrouterApiKey === SERVER_MANAGED_API_KEY
-                ? "A server-managed OpenRouter credential is available for the fallback."
-                : "Add or save an OpenRouter key to enable the automatic fallback."}
-            </p>
-            <div className="mt-2 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={saveOpenRouterKey}
-                disabled={
-                  keySaveState === "saving" ||
-                  !local.openrouterApiKey ||
-                  local.openrouterApiKey === SERVER_MANAGED_API_KEY
-                }
-                className="min-h-11 px-3 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#8BEAF2] hover:text-white hover:border-[#00F0FF]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                {keySaveState === "saving" ? "Saving…" : "Save on this computer"}
-              </button>
-              <button
-                type="button"
-                onClick={testOpenRouterConnection}
-                disabled={
-                  preflightState === "checking" ||
-                  local.openrouterApiKey !== SERVER_MANAGED_API_KEY
-                }
-                className="min-h-11 px-3 rounded-lg border border-[#8BEAF2]/35 bg-[#8BEAF2]/5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#8BEAF2] hover:text-white hover:border-[#8BEAF2]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                {preflightState === "checking" ? "Checking…" : "Test connection"}
-              </button>
-              <span
-                role="status"
-                aria-live="polite"
-                className={`text-[10px] ${keySaveState === "error" || preflightState === "error" ? "text-red-300" : "text-emerald-300"}`}
-              >
-                {keySaveState === "saved"
-                  ? "Saved server-side for future sessions."
-                  : keySaveError || preflightMessage}
-              </span>
-            </div>
           </div>
         )}
 
@@ -858,7 +830,7 @@ export default function ConfigPanel({
             Advanced controls
           </summary>
           <div className="mt-3 space-y-5">
-            <div>
+            {local.modelMode === "manual" && <div>
               <div className="text-[10px] text-[#AAA] mb-2">Audio analysis</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Audio analysis mode">
                 {ANALYSIS_MODES.map((mode) => (
@@ -874,7 +846,7 @@ export default function ConfigPanel({
                   </button>
                 ))}
               </div>
-            </div>
+            </div>}
             <div>
               <div className="text-[10px] text-[#AAA] mb-2">Other styles</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Other medley styles">
@@ -992,13 +964,22 @@ export default function ConfigPanel({
 
         </div>
         <div className="shrink-0 border-t border-white/10 bg-[#131313] px-4 sm:px-6 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full min-h-11 py-2.5 bg-[#00F0FF] text-black text-[11px] font-bold uppercase rounded-lg hover:bg-white transition-colors"
-          >
-            Apply Configuration
-          </button>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-11 rounded-lg border border-white/15 px-5 text-sm font-semibold text-[var(--text-secondary)] hover:border-white/30 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={saveChanges}
+              className="min-h-11 rounded-lg bg-[var(--signal-creative)] px-6 text-sm font-bold text-[#17100a] transition hover:brightness-110"
+            >
+              Save changes
+            </button>
+          </div>
         </div>
       </div>
     </div>

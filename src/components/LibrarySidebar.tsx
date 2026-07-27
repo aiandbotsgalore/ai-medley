@@ -2,10 +2,15 @@ import React, { useRef, useState, useEffect } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  CircleCheck,
+  Clock3,
   FileAudio,
   GripVertical,
+  KeyRound,
   Play,
   Pause,
+  TriangleAlert,
+  Wifi,
   X,
 } from "lucide-react";
 import type { AutomaticStrategy, ProviderId } from "./ConfigPanel";
@@ -30,10 +35,11 @@ interface LibrarySidebarProps {
   selectedTrackIds: string[];
   status: string;
   provider: ProviderId;
-  apiReady: boolean;
+  credentialConfigured: boolean;
+  engineStatus: "checking" | "online" | "offline";
   automaticStrategy?: AutomaticStrategy;
-  onRemove: (id: string) => void;
-  onReorder: (ids: string[]) => void;
+  onRemove: (id: string) => Promise<void>;
+  onReorder: (ids: string[]) => Promise<void>;
   onToggleSelected: (id: string) => void;
   onSelectAll: () => void;
   onRecover: () => void;
@@ -107,16 +113,23 @@ function TrackItem({
 }) {
   const [peaks, setPeaks] = useState<number[]>([]);
   const [duration, setDuration] = useState<number | null>(null);
+  const [metadataUnavailable, setMetadataUnavailable] = useState(false);
 
   useEffect(() => {
     fetch(`/api/waveform/${file.id}`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error("Waveform unavailable");
+        return r.json();
+      })
       .then((d) => setPeaks(d.peaks || []))
-      .catch(() => {});
+      .catch(() => setMetadataUnavailable(true));
     fetch(`/api/audio-probe/${file.id}`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error("Audio details unavailable");
+        return r.json();
+      })
       .then((d) => setDuration(d.duration || null))
-      .catch(() => {});
+      .catch(() => setMetadataUnavailable(true));
   }, [file.id]);
 
   const formatDur = (s: number) => {
@@ -126,14 +139,18 @@ function TrackItem({
   };
 
   return (
-    <div className="p-2.5 bg-[#111]/80 border border-[#222] rounded-lg group relative hover:border-[#00F0FF]/30 transition-all duration-200">
+    <div className={`group relative rounded-xl border p-3 transition ${
+      selected
+        ? "border-[var(--signal-creative)]/35 bg-[var(--signal-creative)]/[0.055]"
+        : "border-white/8 bg-white/[0.025] hover:border-white/15"
+    }`}>
       <div className="flex items-center gap-2">
         <input
           type="checkbox"
           checked={selected}
           onChange={onToggleSelected}
           aria-label={`Use ${file.originalName} in this mix`}
-          className="w-4 h-4 accent-[#00F0FF] shrink-0"
+          className="h-4 w-4 shrink-0 accent-[var(--signal-creative)]"
         />
         <div aria-hidden="true" className="cursor-grab text-[#777] transition-colors">
           <GripVertical className="w-3.5 h-3.5" />
@@ -145,28 +162,28 @@ function TrackItem({
             e.stopPropagation();
             onTogglePlay();
           }}
-          className="w-10 h-10 rounded-full bg-[#1A1A1A] border border-[#555] flex items-center justify-center shrink-0 hover:border-[#00F0FF] hover:bg-[#00F0FF]/10 transition-all"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] transition hover:border-[var(--signal-creative)]/60 hover:bg-[var(--signal-creative)]/10"
         >
           {isPlaying ? (
-            <Pause className="w-3 h-3 text-[#00F0FF]" />
+            <Pause className="w-3 h-3 text-[var(--signal-creative)]" />
           ) : (
             <Play className="w-3 h-3 text-[#888] ml-0.5" />
           )}
         </button>
         <div className="flex-1 min-w-0">
-          <div className="text-[11px] font-semibold truncate text-[#CCC]">
+          <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
             {file.originalName}
           </div>
           <div className="flex items-center gap-2 mt-0.5">
-            <span className="text-[9px] font-mono text-[#555]">
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
               {(file.size / 1024 / 1024).toFixed(1)}MB
             </span>
             {duration && (
-              <span className="text-[9px] font-mono text-[#555]">
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">
                 {formatDur(duration)}
               </span>
             )}
-            <span className="text-[9px] font-mono text-[#555] uppercase">
+            <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
               {file.originalName.split(".").pop()}
             </span>
           </div>
@@ -203,14 +220,28 @@ function TrackItem({
         )}
       </div>
       <Waveform peaks={peaks} isPlaying={isPlaying} />
-      {file.analysis && (
-        <div
-          className="mt-1.5 text-[9px] text-[#444] font-mono truncate"
-          title={file.analysis}
-        >
-          ✓ Analyzed
-        </div>
-      )}
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+        {file.analysis || file.localAnalysis || file.medleyIntelligence ? (
+          <span
+            className="inline-flex items-center gap-1.5 text-[var(--signal-verified)]"
+            title={file.analysis || "Local analysis available"}
+          >
+            <CircleCheck aria-hidden="true" className="h-3.5 w-3.5" />
+            Analyzed
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+            <Clock3 aria-hidden="true" className="h-3.5 w-3.5" />
+            Analysis runs when you create drafts
+          </span>
+        )}
+        {metadataUnavailable && (
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+            <TriangleAlert aria-hidden="true" className="h-3.5 w-3.5" />
+            Preview details unavailable
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -220,7 +251,8 @@ export default function LibrarySidebar({
   selectedTrackIds,
   status,
   provider,
-  apiReady,
+  credentialConfigured,
+  engineStatus,
   automaticStrategy = "all-selected",
   onRemove,
   onReorder,
@@ -231,6 +263,7 @@ export default function LibrarySidebar({
   const canModify = status === "idle" || status === "error";
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const audioRef = useRef(new Audio());
 
   useEffect(() => {
@@ -262,23 +295,33 @@ export default function LibrarySidebar({
     const newLib = [...library];
     const [moved] = newLib.splice(dragIdx, 1);
     newLib.splice(idx, 0, moved);
-    onReorder(newLib.map((f) => f.id));
+    void onReorder(newLib.map((f) => f.id)).catch((error) => {
+      setActionError(error?.message || "Track order could not be saved.");
+    });
     setDragIdx(idx);
   };
 
   const moveTrack = (idx: number, delta: -1 | 1) => {
     const reordered = moveItem(library, idx, delta);
-    onReorder(reordered.map((file) => file.id));
+    void onReorder(reordered.map((file) => file.id)).catch((error) => {
+      setActionError(error?.message || "Track order could not be saved.");
+    });
   };
 
   return (
-    <aside className="w-full md:w-80 max-h-[55vh] md:max-h-none border-b md:border-b-0 md:border-r border-[#1A1A1A] bg-[#090909] flex flex-col shrink-0 shadow-[8px_0_24px_rgba(0,0,0,0.12)]">
+    <aside className="flex max-h-[55vh] w-full shrink-0 flex-col border-b border-white/8 bg-[var(--surface-base)] md:max-h-none md:w-[360px] md:border-b-0 md:border-r">
       <div className="p-4 flex-1 overflow-y-auto custom-scrollbar">
         <div className="flex items-center justify-between mb-4">
-          <div className="text-[10px] uppercase tracking-widest text-[#555] font-semibold flex items-center gap-2">
-            <FileAudio className="w-3 h-3" /> Source Material
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+              <FileAudio className="h-4 w-4 text-[var(--signal-creative)]" />
+              Tracks for this medley
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Choose what the producer may use.
+            </p>
           </div>
-          <span className="text-[10px] font-mono text-[#00F0FF]">
+          <span className="rounded-full border border-[var(--signal-creative)]/25 bg-[var(--signal-creative)]/8 px-2.5 py-1 text-xs font-semibold text-[var(--signal-creative)]">
             {selectedTrackIds.length}/{library.length} {automaticStrategy === "ai-best-mix" ? "in pool" : "selected"}
           </span>
         </div>
@@ -287,7 +330,7 @@ export default function LibrarySidebar({
             <button
               type="button"
               onClick={onSelectAll}
-              className="mb-3 min-h-11 text-[10px] font-mono uppercase tracking-wider text-[#8BEAF2] hover:text-white"
+              className="mb-3 min-h-11 text-xs font-semibold text-[var(--signal-creative)] hover:text-white"
             >
               {selectedTrackIds.length === library.length ? "Clear selection" : "Select all tracks"}
             </button>
@@ -305,7 +348,14 @@ export default function LibrarySidebar({
                   canRemove={canModify}
                   isPlaying={playingId === file.id}
                   onTogglePlay={() => togglePlay(file)}
-                  onRemove={onRemove}
+                  onRemove={(id) => {
+                    setActionError(null);
+                    void onRemove(id).catch((error) => {
+                      setActionError(
+                        error?.message || "This track could not be removed.",
+                      );
+                    });
+                  }}
                   position={i}
                   total={library.length}
                   onMove={(delta) => moveTrack(i, delta)}
@@ -329,27 +379,41 @@ export default function LibrarySidebar({
             </button>
           </div>
         )}
-      </div>
-      <div className="p-4 border-t border-[#1A1A1A] shrink-0 bg-[#0C0C0C]">
-        <div className="text-[10px] uppercase tracking-widest text-[#555] mb-3 font-semibold">
-          Environment
-        </div>
-        <div className="space-y-1.5 font-mono text-[10px]">
-          <div className="flex justify-between">
-            <span className="text-[#666]">FFmpeg</span>
-            <span className="text-emerald-400">● READY</span>
+        {actionError && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-[var(--signal-danger)]/30 bg-[var(--signal-danger)]/8 p-3 text-xs text-[var(--signal-danger)]"
+          >
+            {actionError}
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#666]">
+        )}
+      </div>
+      <div className="shrink-0 border-t border-white/8 bg-[var(--surface-panel)] p-4">
+        <div className="mb-3 text-xs font-semibold text-[var(--text-secondary)]">
+          Readiness
+        </div>
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
+              <Wifi aria-hidden="true" className="h-3.5 w-3.5" />
+              Local engine
+            </span>
+            <span className={engineStatus === "online" ? "text-[var(--signal-verified)]" : engineStatus === "offline" ? "text-[var(--signal-danger)]" : "text-[var(--text-muted)]"}>
+              {engineStatus === "online" ? "Online" : engineStatus === "offline" ? "Unavailable" : "Checking…"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
+              <KeyRound aria-hidden="true" className="h-3.5 w-3.5" />
               {provider === "gemini" ? "Gemini" : "OpenRouter"}
             </span>
-            <span className={apiReady ? "text-emerald-400" : "text-amber-400"}>
-              {apiReady ? "● READY" : "● CONFIG NEEDED"}
+            <span className={credentialConfigured ? "text-[var(--signal-verified)]" : "text-[var(--signal-creative)]"}>
+              {credentialConfigured ? "Credential configured" : "Setup needed"}
             </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#666]">Files</span>
-            <span className="text-[#00F0FF]">{library.length} LOADED</span>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[var(--text-secondary)]">Library</span>
+            <span className="text-[var(--text-primary)]">{library.length} track{library.length === 1 ? "" : "s"}</span>
           </div>
         </div>
       </div>

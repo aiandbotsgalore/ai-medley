@@ -789,3 +789,13 @@
   `npm test`, `npm run lint`, `npm run build`,
   `npm run test:production-start` on owned port 40402, and
   `git diff --check`. No live provider call ran.
+- Phase 2 complete: preparation now leads with selected tracks, mix brief,
+  exact readiness, and an outcome-based action. The Library shows honest local
+  analysis/metadata states and reports failed mutations with reorder rollback.
+  Settings now has transactional Save/Cancel/Escape/backdrop semantics,
+  Automatic has one OpenRouter credential section, server-key saving remains
+  an explicit action, and Manual-only provider/audio controls are scoped to
+  Manual mode.
+- Phase 2 verification passed the complete `npm test`, `npm run lint`,
+  `npm run build`, `npm run test:production-start` on owned port 32344, and
+  `git diff --check`. No live provider call ran.

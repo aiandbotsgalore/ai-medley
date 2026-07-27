@@ -324,6 +324,8 @@ remain behaviorally equivalent.
 
 ### Phase 2 — Preparation workspace and honest configuration
 
+**Status:** Complete — full offline gate passed 2026-07-27.
+
 **Files:** modify `src/components/LibrarySidebar.tsx`,
 `src/components/ConfigPanel.tsx`, `src/App.tsx`,
 `src/utils/configMigration.test.ts`, and focused tests.

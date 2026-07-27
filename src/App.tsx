@@ -285,6 +285,9 @@ export default function App() {
   const metricsManager = useMetricsManager();
   const sessionManager = useSessionState();
   const [config, setConfig] = useState<MedleyConfig>(DEFAULT_CONFIG);
+  const [engineStatus, setEngineStatus] = useState<
+    "checking" | "online" | "offline"
+  >("checking");
 
   const [configLoaded, setConfigLoaded] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
@@ -451,6 +454,22 @@ export default function App() {
     fetchLibrary();
   }, [fetchLibrary]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    void fetch("/api/health", { signal: controller.signal })
+      .then((response) => {
+        if (!cancelled) setEngineStatus(response.ok ? "online" : "offline");
+      })
+      .catch(() => {
+        if (!cancelled) setEngineStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
+
   const fetchCheckpoints = useCallback(async () => {
     try {
       const res = await fetch("/api/checkpoints");
@@ -582,21 +601,34 @@ export default function App() {
   };
 
   const removeFile = async (id: string) => {
-    await fetch(`/api/library/${id}`, { method: "DELETE" });
+    const response = await fetch(`/api/library/${id}`, { method: "DELETE" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || "This track could not be removed.");
+    }
     await fetchLibrary();
   };
 
   const reorderLibrary = async (ids: string[]) => {
-    // Optimistic update
+    const previousLibrary = library;
     const reordered = ids
       .map((id) => library.find((f) => f.id === id))
       .filter(Boolean) as LibraryFile[];
     setLibrary(reordered);
-    await fetch("/api/library/reorder", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderedIds: ids }),
-    });
+    try {
+      const response = await fetch("/api/library/reorder", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderedIds: ids }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || "Track order could not be saved.");
+      }
+    } catch (error) {
+      setLibrary(previousLibrary);
+      throw error;
+    }
   };
 
   const handleFileDrop = (e: React.DragEvent) => {
@@ -2529,7 +2561,11 @@ export default function App() {
   const isUploading = status === "uploading";
   const isInputStage = isIdle || isUploading;
   const selectedLibrary = library.filter((file) => selectedTrackIds.includes(file.id));
-  const canStart = selectedLibrary.length >= 2 && hasProviderKey && configLoaded;
+  const canStart =
+    selectedLibrary.length >= 2 &&
+    hasProviderKey &&
+    configLoaded &&
+    engineStatus === "online";
   const workflowPresentation = deriveWorkflowPresentation({
     status,
     review: manualReviewData?.review,
@@ -2610,7 +2646,8 @@ export default function App() {
               config.modelMode === "automatic" ? "openrouter" : config.provider
             }
             automaticStrategy={config.automaticStrategy}
-            apiReady={hasProviderKey}
+            credentialConfigured={hasProviderKey}
+            engineStatus={engineStatus}
             onRemove={removeFile}
             onReorder={reorderLibrary}
             onToggleSelected={(id) =>
@@ -2797,20 +2834,86 @@ export default function App() {
           {activeTab === "history" ? (
             <HistoryBrowser onLoadSession={loadFromHistory} />
           ) : isInputStage ? (
-            <div className="flex-1 p-4 md:p-8 flex flex-col items-center justify-center">
+            <div className="custom-scrollbar flex-1 overflow-y-auto p-4 md:p-8">
+              <div className="mx-auto w-full max-w-3xl">
+              <header className="mb-6">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--signal-creative)]">
+                  Prepare your session
+                </p>
+                <h2 className="mt-2 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
+                  {workflowPresentation.title}
+                </h2>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-secondary)]">
+                  {workflowPresentation.message}
+                </p>
+              </header>
+
+              {library.length > 0 && (
+                <section
+                  aria-labelledby="mix-brief-title"
+                  className="mb-5 grid gap-3 rounded-2xl border border-white/8 bg-[var(--surface-panel)] p-4 sm:grid-cols-3 sm:p-5"
+                >
+                  <div>
+                    <h3 id="mix-brief-title" className="text-xs text-[var(--text-muted)]">
+                      Workflow
+                    </h3>
+                    <p className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
+                      {config.modelMode === "automatic"
+                        ? config.automaticStrategy === "ai-best-mix"
+                          ? "AI Best Mix"
+                          : "Automatic"
+                        : "Manual Model"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[var(--text-muted)]">Mix brief</p>
+                    <p className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
+                      {config.targetDuration} min · {config.crossfadeDuration} sec blends
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[var(--text-muted)]">Readiness</p>
+                    <p className={`mt-1 text-sm font-semibold ${
+                      canStart && engineStatus === "online"
+                        ? "text-[var(--signal-verified)]"
+                        : "text-[var(--signal-creative)]"
+                    }`}>
+                      {engineStatus === "offline"
+                        ? "Local engine unavailable"
+                        : !hasProviderKey
+                          ? "Provider setup needed"
+                          : selectedLibrary.length < 2
+                            ? "Select at least 2 tracks"
+                            : engineStatus === "checking"
+                              ? "Checking local engine"
+                              : "Ready to create drafts"}
+                    </p>
+                  </div>
+                </section>
+              )}
+
               {/* Drop zone */}
               <label
                 htmlFor="audio-file-upload"
                 aria-disabled={isUploading}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={handleFileDrop}
-                className="w-full max-w-lg border-2 border-dashed border-[#1A1A1A] bg-[#0A0A0A] p-8 md:p-16 text-center cursor-pointer hover:border-[#00F0FF]/40 hover:bg-[#00F0FF]/[0.02] transition-all duration-300 group rounded-xl"
+                className={`group block w-full cursor-pointer rounded-2xl border border-dashed text-center transition ${
+                  library.length
+                    ? "border-white/12 bg-white/[0.02] p-4 hover:border-[var(--signal-creative)]/45"
+                    : "border-white/12 bg-[var(--surface-panel)] p-8 hover:border-[var(--signal-creative)]/45 sm:p-12"
+                }`}
               >
-                <Upload aria-hidden="true" className="w-12 h-12 text-[#777] group-hover:text-[#00F0FF] transition-colors mx-auto mb-6" />
-                <h2 className="text-[15px] font-bold uppercase tracking-wider text-white mb-2">
-                  Drop Audio Files Here
-                </h2>
-                <p id="audio-upload-help" className="text-[#AAA] text-[12px]">
+                <Upload
+                  aria-hidden="true"
+                  className={`mx-auto text-[var(--text-muted)] transition-colors group-hover:text-[var(--signal-creative)] ${
+                    library.length ? "mb-2 h-5 w-5" : "mb-4 h-10 w-10"
+                  }`}
+                />
+                <div className="text-sm font-semibold text-[var(--text-primary)]">
+                  {library.length ? "Add more audio" : "Add your audio tracks"}
+                </div>
+                <p id="audio-upload-help" className="mt-1 text-xs text-[var(--text-muted)]">
                   MP3, WAV, FLAC, AAC, or OGG · Click to browse
                 </p>
                 <input
@@ -2831,10 +2934,10 @@ export default function App() {
 
               {/* Upload progress */}
               {isUploading && uploadProgress && (
-                <div className="mt-8 border border-[#00F0FF]/20 bg-[#00F0FF]/[0.03] p-4 rounded-xl w-full max-w-lg">
-                  <div className="flex items-center text-[#00F0FF] text-[11px] font-mono uppercase font-bold mb-2">
+                <div className="mt-5 w-full rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.04] p-4">
+                  <div className="mb-2 flex items-center text-xs font-semibold text-[var(--signal-creative)]">
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />{" "}
-                    Ingesting...
+                    Adding tracks…
                   </div>
                   <div
                     role="progressbar"
@@ -2845,7 +2948,7 @@ export default function App() {
                     className="w-full bg-[#111] h-1.5 rounded-full overflow-hidden"
                   >
                     <div
-                      className="bg-gradient-to-r from-[#00F0FF] to-[#0080FF] h-full rounded-full transition-all duration-300"
+                      className="h-full rounded-full bg-[var(--signal-creative)] transition-all duration-300"
                       style={{
                         width: `${(uploadProgress.current / uploadProgress.total) * 100}%`,
                       }}
@@ -2859,12 +2962,15 @@ export default function App() {
 
               {/* Error display */}
               {status === "error" && errorMessage && (
-                <div className="mt-6 w-full max-w-lg rounded-xl border border-red-500/30 bg-red-500/5 p-4 text-red-300">
-                  <div role="alert" aria-live="assertive" className="flex items-start gap-3 text-[11px] font-mono">
+                <div className="mt-6 w-full rounded-xl border border-[var(--signal-danger)]/30 bg-[var(--signal-danger)]/[0.055] p-4 text-[var(--signal-danger)]">
+                  <div role="alert" aria-live="assertive" className="flex items-start gap-3 text-sm">
                     <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-bold uppercase">No final MP3 was created</div>
-                      <div className="mt-1 text-[10px] opacity-80">{errorMessage}</div>
+                      <div className="font-semibold">No final MP3 was created</div>
+                      <div className="mt-1 text-xs leading-5 opacity-90">{errorMessage}</div>
+                      <div className="mt-2 text-xs text-[var(--text-secondary)]">
+                        Your source tracks and any registered drafts remain preserved.
+                      </div>
                     </div>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
@@ -2877,7 +2983,7 @@ export default function App() {
 
               {/* Checkpoint resume banner */}
               {checkpoints.length > 0 && (
-                <div className="mt-8 w-full max-w-lg border border-[#00F0FF]/20 bg-[#00F0FF]/[0.03] rounded-xl p-4">
+                <div className="mt-6 w-full border border-[#00F0FF]/20 bg-[#00F0FF]/[0.03] rounded-xl p-4">
                   <div className="text-[10px] font-mono uppercase tracking-widest text-[#00F0FF] font-bold mb-3">
                     Interrupted Sessions
                   </div>
@@ -2921,23 +3027,30 @@ export default function App() {
               <button
                 onClick={startMedley}
                 disabled={!canStart || isUploading}
-                className="mt-10 min-h-11 px-10 py-3.5 bg-gradient-to-r from-[#00F0FF] to-[#0080FF] text-black text-[12px] font-bold uppercase rounded-xl hover:shadow-xl hover:shadow-[#00F0FF]/20 transition-all duration-300 disabled:opacity-100 disabled:from-[#555] disabled:to-[#555] disabled:text-white disabled:cursor-not-allowed disabled:shadow-none flex items-center gap-2 group"
+                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--signal-creative)] px-8 py-3.5 text-sm font-bold text-[#17100a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[var(--text-muted)] sm:w-auto"
               >
                 <Play className="w-4 h-4" />
                 Create medley drafts
               </button>
               {library.length < 2 && library.length > 0 && (
-                <p className="mt-3 text-[10px] text-[#AAA] font-mono">
+                <p className="mt-3 text-xs text-[var(--text-muted)]">
                   Need at least 2 tracks to build a medley
                 </p>
               )}
               {library.length >= 2 && !hasProviderKey && (
-                <p className="mt-3 text-[10px] text-[#AAA] font-mono">
-                  Open Configuration and add a{" "}
+                <p className="mt-3 text-xs text-[var(--text-muted)]">
+                  Open Settings and add a{" "}
                   {config.provider === "gemini" ? "Gemini" : "OpenRouter"} API
                   key
                 </p>
               )}
+              {engineStatus === "offline" && (
+                <p className="mt-3 text-xs text-[var(--signal-danger)]">
+                  The local engine is unavailable. Restart the app server, then
+                  refresh this page.
+                </p>
+              )}
+              </div>
             </div>
           ) : (status === "manual_review_required" || status === "completed") && manualReviewData?.review ? (
             <CandidateReviewPanel
