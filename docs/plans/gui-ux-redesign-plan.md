@@ -372,6 +372,8 @@ restart returns to the same truth; GET requests never mutate artifacts.
 
 ### Phase 5 — Candidate Review refinement
 
+**Status:** Complete — focused and full offline gates passed 2026-07-27.
+
 **Files:** modify `CandidateReviewPanel.tsx` and focused projection/UI tests.
 
 **Changes:** projection title/message/actions first; clarify selected,

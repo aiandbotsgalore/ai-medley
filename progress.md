@@ -820,3 +820,13 @@
   `npm run test:production-start` on owned port 40051, and
   `git diff --check`. The deliberately live E2E script was not invoked during
   this provider-free GUI phase.
+- Phase 5 complete: Candidate Review now leads with the authoritative
+  projection title/message, describes AI recommendation as advisory only,
+  distinguishes “listening to” from a human choice, identifies a draft the
+  person actually chose, preserves exact finalization/recovery wording, and
+  moves optional taste reasons and transition clips into accessible
+  disclosures without hiding drafts or players.
+- Phase 5 verification passed focused projection/accessibility tests, the
+  complete `npm test`, `npm run lint`, `npm run build`,
+  `npm run test:production-start` on owned port 36088, and
+  `git diff --check`. No live provider call ran.

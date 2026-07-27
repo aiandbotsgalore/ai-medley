@@ -126,11 +126,19 @@ function TransitionPreviewList({
 }) {
   if (!candidate.transitionPreviews.length) return null;
   return (
-    <section
-      aria-labelledby={`transition-previews-${candidate.candidateId}`}
-      className="border-t border-white/10 px-5 py-6 sm:px-8"
-    >
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+    <details className="group border-t border-white/10">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 text-sm font-semibold text-[#AAB3B6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#52E7F2] sm:px-8 [&::-webkit-details-marker]:hidden">
+        <span>
+          Transition previews · {candidate.transitionPreviews.length} verified
+          clip{candidate.transitionPreviews.length === 1 ? "" : "s"}
+        </span>
+        <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+      </summary>
+      <section
+        aria-labelledby={`transition-previews-${candidate.candidateId}`}
+        className="px-5 pb-6 sm:px-8"
+      >
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h4
             id={`transition-previews-${candidate.candidateId}`}
@@ -146,7 +154,7 @@ function TransitionPreviewList({
           {candidate.transitionPreviews.length} registered clip{candidate.transitionPreviews.length === 1 ? "" : "s"}
         </div>
       </div>
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
         {candidate.transitionPreviews.map((preview) => (
           <article
             key={preview.transitionId}
@@ -230,8 +238,9 @@ function TransitionPreviewList({
             )}
           </article>
         ))}
-      </div>
-    </section>
+        </div>
+      </section>
+    </details>
   );
 }
 
@@ -357,12 +366,9 @@ export default function CandidateReviewPanel({
     });
   };
   const isFinalized = Boolean(projection.final?.integrityVerified);
-  const heading = isFinalized ? "Your final medley is ready" : "Choose your favorite medley";
-  const subheading = isFinalized
-    ? "Your chosen version passed every check and is ready to play or download."
-    : projection.candidateCount > 1
-      ? "Listen, compare, then choose the version you want to make final."
-      : "The AI can recommend this draft, but only you can make it final.";
+  const counterLabel = isFinalized
+    ? `${projection.candidateCount} draft${projection.candidateCount === 1 ? "" : "s"} preserved`
+    : `${projection.candidateCount} draft${projection.candidateCount === 1 ? "" : "s"} ready · Up to ${projection.maximumCandidates} options`;
 
   return (
     <section
@@ -382,16 +388,16 @@ export default function CandidateReviewPanel({
         <header className="mx-auto max-w-4xl text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#52E7F2]/20 bg-[#52E7F2]/[0.06] px-3 py-1.5 text-xs font-medium text-[#8DEBF1]">
             <Headphones className="h-3.5 w-3.5" />
-            {projection.candidateCount} draft{projection.candidateCount === 1 ? "" : "s"} ready · Up to {projection.maximumCandidates} options
+            {counterLabel}
           </div>
           <h2
             id="candidate-review-title"
             className="text-balance text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl md:text-5xl"
           >
-            {heading}
+            {projection.title}
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-[#98A4A8] sm:text-lg">
-            {subheading}
+            {projection.message}
           </p>
           <button
             type="button"
@@ -400,9 +406,29 @@ export default function CandidateReviewPanel({
             className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-xs font-medium text-[#7F8A8E] transition hover:bg-white/[0.04] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#52E7F2] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-            Refresh status
+            {projection.status === "finalizing"
+              ? "Refresh verification status"
+              : "Refresh status"}
           </button>
         </header>
+
+        {!isFinalized && recommendedCandidate && (
+          <div
+            role="note"
+            className="mx-auto mt-6 flex max-w-4xl items-start gap-3 rounded-xl border border-[#F7B955]/25 bg-[#F7B955]/[0.055] p-4 text-sm text-[#DCC89F]"
+          >
+            <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#F7B955]" />
+            <div>
+              <strong className="text-[#F9DFAB]">
+                AI recommendation: Draft {recommendedCandidate.draftNumber}
+              </strong>
+              <p className="mt-1 text-xs leading-5">
+                This is listening guidance only. It is not approval and cannot
+                create the final MP3 without your explicit choice.
+              </p>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div role="alert" className="mx-auto mt-6 flex max-w-4xl gap-3 rounded-xl border border-red-300/25 bg-red-300/[0.07] p-4 text-sm text-red-100">
@@ -489,6 +515,11 @@ export default function CandidateReviewPanel({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-2xl font-semibold tracking-tight text-white">Draft {activeCandidate.draftNumber}</h3>
+                        {activeCandidate.humanPreferenceDecision === "selected" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--signal-verified)]/35 bg-[var(--signal-verified)]/10 px-2.5 py-1 text-xs font-medium text-[var(--signal-verified)]">
+                            <Check className="h-3.5 w-3.5" /> You chose this draft
+                          </span>
+                        )}
                         {activeCandidate.recommended && (
                           <span className="inline-flex items-center gap-1 rounded-full border border-[#F7B955]/35 bg-[#F7B955]/10 px-2.5 py-1 text-xs font-medium text-[#FFD182]">
                             <Star className="h-3.5 w-3.5 fill-current" /> Recommended
@@ -584,12 +615,14 @@ export default function CandidateReviewPanel({
             {activeCandidate && !isFinalized && (
               <div className="mt-5 rounded-2xl border border-white/10 bg-[#0A0F12] p-4 sm:p-5">
                 {canSubmitNewPreference && (
-                  <div className="border-b border-white/10 pb-4">
-                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8DEBF1]">
-                      Optional taste feedback
-                    </div>
+                  <details className="group border-b border-white/10 pb-4">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-xs font-semibold text-[#8DEBF1] hover:text-white [&::-webkit-details-marker]:hidden">
+                      <span>Tell the app about your taste (optional)</span>
+                      <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+                    </summary>
                     <p className="mt-2 text-xs leading-5 text-[#7F8A8E]">
-                      Choose what influenced you. These tags and your explicit button choice gently guide future mixes; playback and AI recommendations are never treated as approval.
+                      Choose what influenced you. Only an explicit button choice
+                      teaches the app; playback and AI recommendations never do.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={`Taste reasons for Draft ${activeCandidate.draftNumber}`}>
                       {MEDLEY_PREFERENCE_TAGS.map((tag) => {
@@ -611,11 +644,13 @@ export default function CandidateReviewPanel({
                         );
                       })}
                     </div>
-                  </div>
+                  </details>
                 )}
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white">Draft {activeCandidate.draftNumber} selected</div>
+                    <div className="text-sm font-semibold text-white">
+                      Listening to Draft {activeCandidate.draftNumber}
+                    </div>
                     <div className="mt-1 text-xs text-[#7F8A8E]">
                       {activeCandidate.humanPreferenceDecision === "rejected"
                         ? "You marked this as not your taste. It remains preserved and you can still choose it later."
