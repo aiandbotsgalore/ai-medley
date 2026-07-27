@@ -528,11 +528,17 @@ const humanApprovedManifest = applyCandidateHumanReview(
     candidateId: "candidate-001",
     decision: "approved",
     notes: ["approved after manual review"],
+    preferenceModelVersion: "medley-taste-v1",
+    preferenceTags: ["transition_smoothness", "energy_arc"],
     reviewedAt: "2026-07-13T00:00:00.000Z",
   },
 );
 assert.equal(humanApprovedManifest.selectedCandidateId, "candidate-001");
 assert.equal(humanApprovedManifest.humanReviews.length, 1);
+assert.deepEqual(
+  humanApprovedManifest.humanReviews[0].preferenceTags,
+  ["transition_smoothness", "energy_arc"],
+);
 
 const compatibleRecoverySession = "compatible-registration-recovery";
 const compatibleRecoveryDir = path.join(root, compatibleRecoverySession);

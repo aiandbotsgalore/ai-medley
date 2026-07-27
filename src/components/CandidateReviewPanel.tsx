@@ -10,11 +10,17 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  ThumbsDown,
 } from "lucide-react";
 import type {
   CandidateReviewItem,
   CandidateReviewProjection,
 } from "../server/candidateReviewProjection";
+import {
+  MEDLEY_PREFERENCE_TAGS,
+  MEDLEY_PREFERENCE_TAG_LABELS,
+  type MedleyPreferenceTag,
+} from "../types/medleyPreferences";
 
 const SIGNAL_BARS = [
   18, 34, 26, 48, 30, 58, 42, 72, 36, 62, 45, 82, 56, 68, 40, 74, 52, 88,
@@ -72,6 +78,10 @@ function CandidateTab({
         {candidate.finalized ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-200">
             <Check className="h-3 w-3" /> Final
+          </span>
+        ) : candidate.humanPreferenceDecision === "rejected" ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-rose-300/30 bg-rose-300/10 px-2.5 py-1 text-[10px] font-semibold text-rose-200">
+            <ThumbsDown className="h-3 w-3" /> Not my taste
           </span>
         ) : candidate.recommended ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-[#F7B955]/40 bg-[#F7B955]/10 px-2.5 py-1 text-[10px] font-semibold text-[#FFD182]">
@@ -277,12 +287,14 @@ export default function CandidateReviewPanel({
   error,
   onRefresh,
   onApprove,
+  onReject,
 }: {
   projection: CandidateReviewProjection;
   busy: boolean;
   error: string | null;
   onRefresh: () => void;
-  onApprove: (candidateId: string) => void;
+  onApprove: (candidateId: string, tags: MedleyPreferenceTag[]) => void;
+  onReject: (candidateId: string, tags: MedleyPreferenceTag[]) => void;
 }) {
   const finalizedCandidate = projection.candidates.find((candidate) => candidate.finalized);
   const recommendedCandidate = projection.candidates.find(
@@ -304,6 +316,9 @@ export default function CandidateReviewPanel({
   const [activeCandidateId, setActiveCandidateId] = useState<string | null>(
     preferredCandidateId,
   );
+  const [preferenceTagsByCandidate, setPreferenceTagsByCandidate] = useState<
+    Record<string, MedleyPreferenceTag[]>
+  >({});
 
   useEffect(() => {
     if (!projection.candidates.some((candidate) => candidate.candidateId === activeCandidateId)) {
@@ -319,6 +334,28 @@ export default function CandidateReviewPanel({
     activeCandidate?.actions.includes("approve_candidate") ||
     activeCandidate?.actions.includes("resume_finalization"),
   );
+  const canReject = Boolean(
+    activeCandidate?.actions.includes("reject_candidate"),
+  );
+  const canSubmitNewPreference = Boolean(
+    activeCandidate?.preferenceFeedbackAvailable &&
+      (activeCandidate.actions.includes("approve_candidate") || canReject),
+  );
+  const activePreferenceTags = activeCandidate
+    ? preferenceTagsByCandidate[activeCandidate.candidateId] ?? []
+    : [];
+  const togglePreferenceTag = (tag: MedleyPreferenceTag) => {
+    if (!activeCandidate) return;
+    setPreferenceTagsByCandidate((current) => {
+      const selected = current[activeCandidate.candidateId] ?? [];
+      return {
+        ...current,
+        [activeCandidate.candidateId]: selected.includes(tag)
+          ? selected.filter((item) => item !== tag)
+          : [...selected, tag],
+      };
+    });
+  };
   const isFinalized = Boolean(projection.final?.integrityVerified);
   const heading = isFinalized ? "Your final medley is ready" : "Choose your favorite medley";
   const subheading = isFinalized
@@ -545,30 +582,77 @@ export default function CandidateReviewPanel({
             )}
 
             {activeCandidate && !isFinalized && (
-              <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0A0F12] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white">Draft {activeCandidate.draftNumber} selected</div>
-                  <div className="mt-1 text-xs text-[#7F8A8E]">
-                    {canApprove
-                      ? "This creates the final MP3 from exactly this version."
-                      : activeCandidate.technicallyValid
-                        ? "This version is preserved, but it is not currently available to finalize."
-                        : "This version cannot be finalized because it did not pass the audio checks."}
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#0A0F12] p-4 sm:p-5">
+                {canSubmitNewPreference && (
+                  <div className="border-b border-white/10 pb-4">
+                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8DEBF1]">
+                      Optional taste feedback
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-[#7F8A8E]">
+                      Choose what influenced you. These tags and your explicit button choice gently guide future mixes; playback and AI recommendations are never treated as approval.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={`Taste reasons for Draft ${activeCandidate.draftNumber}`}>
+                      {MEDLEY_PREFERENCE_TAGS.map((tag) => {
+                        const pressed = activePreferenceTags.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            aria-pressed={pressed}
+                            onClick={() => togglePreferenceTag(tag)}
+                            className={`min-h-11 rounded-full border px-3 text-xs transition ${
+                              pressed
+                                ? "border-[#52E7F2]/70 bg-[#52E7F2]/10 text-[#B6F7FA]"
+                                : "border-white/10 bg-black/20 text-[#8D989C] hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {MEDLEY_PREFERENCE_TAG_LABELS[tag]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-white">Draft {activeCandidate.draftNumber} selected</div>
+                    <div className="mt-1 text-xs text-[#7F8A8E]">
+                      {activeCandidate.humanPreferenceDecision === "rejected"
+                        ? "You marked this as not your taste. It remains preserved and you can still choose it later."
+                        : canApprove
+                          ? "This creates the final MP3 from exactly this version."
+                          : activeCandidate.technicallyValid
+                            ? "This version is preserved, but it is not currently available to finalize."
+                            : "This version cannot be finalized because it did not pass the audio checks."}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    {canReject && (
+                      <button
+                        type="button"
+                        disabled={busy || !activeCandidate.audioIntegrityVerified}
+                        onClick={() => onReject(activeCandidate.candidateId, activePreferenceTags)}
+                        className="inline-flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-xl border border-rose-300/30 bg-rose-300/[0.06] px-5 text-sm font-semibold text-rose-100 transition hover:bg-rose-300/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ThumbsDown className="h-4 w-4" />
+                        Not My Taste
+                      </button>
+                    )}
+                    {canApprove && (
+                      <button
+                        type="button"
+                        disabled={busy || !activeCandidate.technicallyValid || !activeCandidate.audioIntegrityVerified}
+                        onClick={() => onApprove(activeCandidate.candidateId, activePreferenceTags)}
+                        className="inline-flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#29C8D5] to-[#63EAF2] px-6 text-sm font-bold text-[#031012] shadow-[0_12px_32px_rgba(41,200,213,0.18)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8DF3F8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#06090B] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Star className="h-4 w-4 fill-current" />
+                        {activeCandidate.actions.includes("resume_finalization")
+                          ? "Resume Final Creation"
+                          : `Use Draft ${activeCandidate.draftNumber} as Final`}
+                      </button>
+                    )}
                   </div>
                 </div>
-                {canApprove && (
-                  <button
-                    type="button"
-                    disabled={busy || !activeCandidate.technicallyValid || !activeCandidate.audioIntegrityVerified}
-                    onClick={() => onApprove(activeCandidate.candidateId)}
-                    className="inline-flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#29C8D5] to-[#63EAF2] px-6 text-sm font-bold text-[#031012] shadow-[0_12px_32px_rgba(41,200,213,0.18)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8DF3F8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#06090B] disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <Star className="h-4 w-4 fill-current" />
-                    {activeCandidate.actions.includes("resume_finalization")
-                      ? "Resume Final Creation"
-                      : `Use Draft ${activeCandidate.draftNumber} as Final`}
-                  </button>
-                )}
               </div>
             )}
           </div>

@@ -65,9 +65,11 @@ The implementation remains local-first:
 
 ### Phase 5 — Taste learning
 
-- Record explicit human selections/rejections as bounded local preference facts.
-- Never infer approval from playback or AI recommendation.
-- Version the preference model and make its influence explainable.
+- [x] Record explicit human selections/rejections as bounded local preference
+  facts.
+- [x] Never infer approval from playback or AI recommendation.
+- [x] Version the preference model, make its influence explainable, and reset it
+  with an append-only boundary rather than deleting evidence.
 
 ### Phase 6 — Verification
 

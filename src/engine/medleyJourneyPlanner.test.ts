@@ -10,6 +10,7 @@ import {
   minimumArrangementDistanceFromHistory,
   minimumMaterialArrangementDistance,
   planGlobalTrackJourneys,
+  scoreGlobalTrackJourney,
 } from "./medleyJourneyPlanner";
 import type { ArrangementPlan } from "../types/specialistWorkflow";
 
@@ -241,6 +242,56 @@ assert.equal(
   ),
   false,
   "Draft 3 must be measurably different from Draft 1 and Draft 2",
+);
+
+const tasteModel = {
+  schemaVersion: 1 as const,
+  modelVersion: "medley-taste-v1" as const,
+  activeSince: "2026-07-26T12:00:00.000Z",
+  lastResetAt: null,
+  activeEventCount: 2,
+  selectedCount: 1,
+  rejectedCount: 1,
+  ignoredSupersededCount: 0,
+  transitionStyleWeights: {
+    smooth_blend: 0.5,
+    hard_cut: -0.5,
+  },
+  adjacencyWeights: {},
+  sectionPairWeights: {},
+  tagWeights: {},
+  explanations: ["Explicit transition-style preference fixture."],
+};
+const smoothTasteJourney = scoreGlobalTrackJourney(design, {
+  objective: "smooth_journey",
+  orderedTrackIds: ["a", "b"],
+  transitions: [transition("a", "b", 0.8)],
+  targetDurationSec: 280,
+  preferenceModel: tasteModel,
+});
+const rejectedTasteJourney = scoreGlobalTrackJourney(design, {
+  objective: "smooth_journey",
+  orderedTrackIds: ["a", "b"],
+  transitions: [{
+    ...transition("a", "b", 0.8),
+    transitionType: "hard_cut",
+  }],
+  targetDurationSec: 280,
+  preferenceModel: tasteModel,
+});
+assert.equal(
+  smoothTasteJourney.score.compatibility,
+  rejectedTasteJourney.score.compatibility,
+  "taste must not rewrite measured compatibility",
+);
+assert.ok(
+  smoothTasteJourney.score.preference >
+    rejectedTasteJourney.score.preference,
+  "explicit selected/rejected styles should have a bounded explainable influence",
+);
+assert.ok(
+  smoothTasteJourney.score.overall - rejectedTasteJourney.score.overall < 0.04,
+  "learned taste must remain subordinate to safety and measured quality",
 );
 
 console.log("medley journey planner tests passed");

@@ -717,6 +717,15 @@
   originality threshold against all prior arrangements, including after
   restart. The full mocked suite, payload audit, release contract, and
   TypeScript checks pass.
+- Phase 5 implemented: `medley-taste-v1` records only explicit final choices
+  and “Not My Taste” decisions, keeps candidate transition facts append-only,
+  applies a capped tie-breaking influence to complete-route planning, exposes
+  its reasons and counts in Configuration, and resets via a non-destructive
+  boundary marker. Focused model, store, schema, candidate, projection,
+  planner, design-version, UI TypeScript, and route-contract checks pass.
+- Phase 5 release gate complete: full `npm test`, TypeScript, production build,
+  owned-port production smoke, and whitespace checks pass. Provider payload
+  size remains 14,361 bytes / 4,779 estimated tokens.
 - Created the active staged plan and began Phase 0 contract tracing.
 - Located the analyzer, persistence contract, design scoring, AI Best Mix
   curation, and route/operator contracts.

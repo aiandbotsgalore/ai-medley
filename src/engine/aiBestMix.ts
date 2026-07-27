@@ -65,6 +65,7 @@ export function buildAiBestMixCurationOptions(
     targetDurationSec: input.targetDurationMinutes * 60,
     trackPriorities: priorities,
     objectives: [...AI_BEST_MIX_DIRECTIONS],
+    preferenceModel: design.preferenceModel,
     maximumJourneys: 12,
   });
   return journeys.map((journey, index) => {
@@ -81,6 +82,11 @@ export function buildAiBestMixCurationOptions(
         `${journey.orderedTrackIds.length} of ${poolIds.length} pool tracks selected.`,
         `${mustIds.length} must-include and ${preferredIncluded} preferred track(s) retained.`,
         `Complete-route scores: compatibility ${Math.round(journey.score.compatibility * 100)}, arc ${Math.round(journey.score.arc * 100)}, finale ${Math.round(journey.score.finale * 100)}, safety ${Math.round(journey.score.safety * 100)}.`,
+        ...(design.preferenceModel?.activeEventCount
+          ? [
+              `Your explicit taste feedback contributed a bounded preference score of ${Math.round(journey.score.preference * 100)}; it never overrides safety or compatibility.`,
+            ]
+          : []),
         journey.objective === "smooth_journey"
           ? "Prioritizes a complete low-shock, tempo-compatible journey."
           : journey.objective === "dynamic_arc"

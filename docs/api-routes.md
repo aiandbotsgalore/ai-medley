@@ -32,6 +32,7 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `GET /api/history`
 - `GET /api/session/:sessionId/design-authority`
 - `GET /api/library`
+- `GET /api/preferences`
 - `GET /api/session/:id`
 - `GET /api/session/:id/stream`
 - `GET /api/session/:sessionId/candidates`
@@ -53,6 +54,7 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `POST /api/library/cache`
 - `POST /api/medley-intelligence/design`
 - `POST /api/medley-quality`
+- `POST /api/preferences/reset`
 - `POST /api/provider/gemini`
 - `POST /api/provider/openrouter`
 - `POST /api/provider/openrouter/preflight`

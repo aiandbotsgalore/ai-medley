@@ -4,6 +4,10 @@ import type {
   TransitionScore,
 } from "./medleyIntelligence";
 import type { ArrangementPlan } from "../types/specialistWorkflow";
+import {
+  scoreLearnedJourneyPreference,
+  type MedleyPreferenceModel,
+} from "../types/medleyPreferences";
 
 export const JOURNEY_OBJECTIVES = [
   "balanced_journey",
@@ -365,6 +369,7 @@ function scoreJourney(input: {
   targetDurationSec: number;
   priorities: Record<string, TrackPriority>;
   previousOrders: string[][];
+  preferenceModel?: MedleyPreferenceModel;
   opening: Map<string, number>;
   finale: Map<string, number>;
 }): GlobalJourneyScore {
@@ -407,10 +412,24 @@ function scoreJourney(input: {
   const preferred = input.orderedTrackIds.filter(
     (trackId) => input.priorities[trackId] === "prefer",
   ).length;
-  const preference = clamp01(
+  const explicitPreference = clamp01(
     0.7 +
       preferred / Math.max(1, input.orderedTrackIds.length) * 0.3,
   );
+  const learnedPreference = scoreLearnedJourneyPreference(
+    input.preferenceModel,
+    {
+      objective: input.objective,
+      orderedTrackIds: input.orderedTrackIds,
+      transitions: input.transitions,
+    },
+  );
+  // Current-session Must/Prefer choices remain the stronger signal. Learned
+  // taste can gently reorder otherwise safe choices but cannot overrule local
+  // compatibility, safety, authority, or explicit track constraints.
+  const preference = input.preferenceModel?.activeEventCount
+    ? clamp01(explicitPreference * 0.6 + learnedPreference.score * 0.4)
+    : explicitPreference;
   const originality = input.previousOrders.length
     ? Math.min(
         ...input.previousOrders.map((order) =>
@@ -486,6 +505,7 @@ export function scoreGlobalTrackJourney(
     targetDurationSec: number;
     trackPriorities?: Record<string, TrackPriority>;
     previousOrders?: string[][];
+    preferenceModel?: MedleyPreferenceModel;
   },
 ): GlobalTrackJourney {
   const estimatedDurationSec = estimateJourneyDurationSec(
@@ -508,6 +528,7 @@ export function scoreGlobalTrackJourney(
       targetDurationSec: input.targetDurationSec,
       priorities: input.trackPriorities ?? {},
       previousOrders: input.previousOrders ?? [],
+      preferenceModel: input.preferenceModel ?? design.preferenceModel,
       opening: endpoints.opening,
       finale: endpoints.finale,
     }),
@@ -530,6 +551,7 @@ export function planGlobalTrackJourneys(
     trackPriorities?: Record<string, TrackPriority>;
     objectives?: JourneyObjective[];
     previousOrders?: string[][];
+    preferenceModel?: MedleyPreferenceModel;
     maximumJourneys?: number;
     beamWidth?: number;
   },
@@ -540,6 +562,7 @@ export function planGlobalTrackJourneys(
   );
   if (trackIds.length < 2) return [];
   const priorities = input.trackPriorities ?? {};
+  const preferenceModel = input.preferenceModel ?? design.preferenceModel;
   const mustIds = new Set(
     trackIds.filter((trackId) => priorities[trackId] === "must"),
   );
@@ -614,6 +637,7 @@ export function planGlobalTrackJourneys(
             targetDurationSec: input.targetDurationSec,
             trackPriorities: priorities,
             previousOrders,
+            preferenceModel,
             },
           ));
         }

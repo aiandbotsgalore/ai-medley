@@ -8,7 +8,7 @@ import {
   createTransitionCandidateIdV4,
 } from "./automaticDesignV4";
 
-assert.equal(DETERMINISTIC_DESIGN_ALGORITHM_VERSION, "automatic-v4-design-2");
+assert.equal(DETERMINISTIC_DESIGN_ALGORITHM_VERSION, "automatic-v4-design-3");
 assert.equal(calculateAutomaticTransitionBudget(2), 32);
 assert.equal(calculateAutomaticTransitionBudget(8), 35);
 assert.equal(calculateAutomaticTransitionBudget(25), 120);

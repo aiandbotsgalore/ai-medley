@@ -1,4 +1,5 @@
 import { planGlobalTrackJourneys } from "./medleyJourneyPlanner";
+import type { MedleyPreferenceModel } from "../types/medleyPreferences";
 
 export type MedleyFactName =
   | "duration"
@@ -274,6 +275,9 @@ export interface MedleyDesignPayload {
   // Best snippets across the *entire library* for ending the whole medley (satisfying conclusions)
   recommendedGlobalFinales: SectionScore[];
 
+  // Optional and backward-compatible. Only explicit Candidate Review choices
+  // after the latest reset contribute to this bounded local model.
+  preferenceModel?: MedleyPreferenceModel;
   warnings: string[];
   aiRules: {
     mustUseProvidedTimestamps: true;
@@ -1605,32 +1609,6 @@ function bestSection(
   );
 }
 
-// Simple historical success scorer from permanent wisdom
-function historicalSuccessBonus(
-  fromTrackId: string,
-  toTrackId: string,
-  wisdom: any[],
-): number {
-  if (!wisdom.length) return 0;
-  const relevant = wisdom.filter(
-    (w) =>
-      w.type === "completed_medley" &&
-      w.designPlan?.transitions?.some(
-        (t: any) => t.fromTrackId === fromTrackId && t.toTrackId === toTrackId,
-      ),
-  );
-  if (!relevant.length) return 0;
-
-  // Average the overallScore from those past medleys
-  const scores = relevant
-    .map((w) => w.metrics?.overallScore || 70)
-    .filter(Boolean);
-  if (!scores.length) return 0.05; // small bonus just for having history
-
-  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-  return clamp01((avg - 60) / 80) * 0.25; // up to +0.25 boost for historically good combinations
-}
-
 function transitionTypeFromScores(
   scores: TransitionScore["scores"],
 ): TransitionScore["transitionType"] {
@@ -1963,7 +1941,6 @@ function buildStrategy(
   sectionKey: keyof SectionScore["scores"],
   tradeoffs: string[],
   warnings: string[],
-  wisdom: any[] = [],
 ): MedleyOrderStrategy {
   const byId = new Map(tracks.map((track) => [track.profile.trackId, track]));
 
@@ -2038,22 +2015,16 @@ function buildStrategy(
         .sort((a, b) => b.score - a.score)[0];
     })
     .filter(Boolean) as TransitionScore[];
-  const strategyScore =
-    average([
-      ...transitions.map((item) => item.score),
-      ...orderedTracks.map((track) => {
-        const source = byId.get(track.trackId);
-        const section = source?.sectionScores.find(
-          (item) => item.sectionId === track.selectedSectionIds[0],
-        );
-        return section?.scores[sectionKey] ?? source?.profile.confidence ?? 0.4;
-      }),
-    ]) +
-    historicalSuccessBonus(
-      orderedIds[0],
-      orderedIds[orderedIds.length - 1],
-      wisdom || [],
-    ); // light cross-medley wisdom boost
+  const strategyScore = average([
+    ...transitions.map((item) => item.score),
+    ...orderedTracks.map((track) => {
+      const source = byId.get(track.trackId);
+      const section = source?.sectionScores.find(
+        (item) => item.sectionId === track.selectedSectionIds[0],
+      );
+      return section?.scores[sectionKey] ?? source?.profile.confidence ?? 0.4;
+    }),
+  ]);
 
   return {
     strategyId,
@@ -2081,9 +2052,9 @@ function buildStrategy(
 export function buildOrderStrategies(
   tracks: TrackIntelligence[],
   matrix: TransitionScore[],
-  wisdom: any[] = [],
   recommendedGlobalIntros: SectionScore[] = [],
   recommendedGlobalFinales: SectionScore[] = [],
+  preferenceModel?: MedleyPreferenceModel,
 ): MedleyOrderStrategy[] {
   if (!tracks.length) return [];
   const byHook = [...tracks].sort(
@@ -2123,6 +2094,7 @@ export function buildOrderStrategies(
       trackPriorities: Object.fromEntries(
         allTrackIds.map((trackId) => [trackId, "must" as const]),
       ),
+      preferenceModel,
       maximumJourneys: 12,
     },
   );
@@ -2158,7 +2130,6 @@ export function buildOrderStrategies(
       "transitionUsability",
       ["May sacrifice peak drama for blend quality."],
       ["Key is not locally confirmed."],
-      wisdom,
     ),
     buildStrategy(
       "best_emotional_arc_proxy",
@@ -2171,7 +2142,6 @@ export function buildOrderStrategies(
         "Emotional role is inferred from energy, brightness, density, and dynamics only.",
       ],
       ["Not a lyric or meaning analysis."],
-      wisdom,
     ),
     buildStrategy(
       "highest_intensity",
@@ -2182,7 +2152,6 @@ export function buildOrderStrategies(
       "hookStrength",
       ["Can feel relentless if every section is loud."],
       ["Intensity is based on local energy proxies."],
-      wisdom,
     ),
     buildStrategy(
       "surprise_contrast",
@@ -2193,7 +2162,6 @@ export function buildOrderStrategies(
       "contrastValue",
       ["More creative risk and less guaranteed smoothness."],
       ["Surprise is heuristic."],
-      wisdom,
     ),
     buildStrategy(
       "live_showcase",
@@ -2206,7 +2174,6 @@ export function buildOrderStrategies(
       [
         "Vocal intensity is not confirmed unless cloud listening or user notes are provided.",
       ],
-      wisdom,
     ),
     buildStrategy(
       "shortest_strong_medley",
@@ -2217,7 +2184,6 @@ export function buildOrderStrategies(
       "hookStrength",
       ["Leaves out lower-ranked material."],
       ["Short strategy prioritizes hook proxies."],
-      wisdom,
     ),
   ].sort((a, b) => b.score - a.score);
 }
@@ -2314,7 +2280,8 @@ export function buildMedleyDesignPayload(input: {
   tracks: TrackIntelligence[];
   userConstraints?: Record<string, unknown>;
   maxTransitions?: number;
-  wisdom?: any[]; // permanent accumulated cross-medley learning (never deleted)
+  wisdom?: any[]; // retained for historical/audit compatibility; never treated as approval
+  preferenceModel?: MedleyPreferenceModel;
 }): MedleyDesignPayload {
   const transitionMatrix = buildTransitionMatrix(input.tracks);
   const warnings = Array.from(
@@ -2322,6 +2289,11 @@ export function buildMedleyDesignPayload(input: {
       ...input.tracks.flatMap((track) => track.warnings),
       "local_facts_and_heuristic_guesses_are_separate_layers",
       "do_not_invent_key_lyrics_or_song_meaning",
+      ...(input.preferenceModel?.activeEventCount
+        ? input.preferenceModel.explanations.map(
+            (explanation) => `taste_model_v1: ${explanation}`,
+          )
+        : []),
     ]),
   );
 
@@ -2407,9 +2379,9 @@ export function buildMedleyDesignPayload(input: {
   const strategies = buildOrderStrategies(
     input.tracks,
     transitionMatrix,
-    input.wisdom || [],
     introCandidates,
     finaleCandidates,
+    input.preferenceModel,
   );
 
   return {
@@ -2430,6 +2402,7 @@ export function buildMedleyDesignPayload(input: {
     recommendedStrategies: strategies,
     recommendedGlobalIntros: introCandidates,
     recommendedGlobalFinales: finaleCandidates,
+    preferenceModel: input.preferenceModel,
     warnings,
     aiRules: {
       mustUseProvidedTimestamps: true,

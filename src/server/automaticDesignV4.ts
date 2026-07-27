@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { DesignSnapshotV4 } from "../types/automaticWorkflowV4";
 
-export const DETERMINISTIC_DESIGN_ALGORITHM_VERSION = "automatic-v4-design-2";
+export const DETERMINISTIC_DESIGN_ALGORITHM_VERSION = "automatic-v4-design-3";
 export const TRANSITION_SCORING_POLICY_VERSION = "local-transition-score-1";
 
 /**

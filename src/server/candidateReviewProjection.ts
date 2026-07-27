@@ -15,6 +15,7 @@ export type CandidateReviewAction =
   | "play_candidate"
   | "copy_candidate_path"
   | "approve_candidate"
+  | "reject_candidate"
   | "resume_finalization"
   | "resume_audio_review"
   | "apply_safe_correction"
@@ -85,6 +86,9 @@ export type CandidateReviewItem = {
   selected: boolean;
   recommended: boolean;
   finalized: boolean;
+  humanPreferenceDecision: "selected" | "rejected" | null;
+  preferenceTags: string[];
+  preferenceFeedbackAvailable: boolean;
   actions: CandidateReviewAction[];
 };
 
@@ -271,6 +275,9 @@ export function buildCandidateReviewProjection(input: {
     const finalized = manifest.finalizedCandidateId === candidate.candidateId && finalVerified;
     const aiApproved = review?.approved === true;
     const humanApproved = human?.decision === "approved";
+    const preferenceFeedbackAvailable = Boolean(
+      candidate.resolvedTransitions?.length,
+    );
     let audioProblem: string | null = null;
     try {
       const registered = manifest.candidates.flatMap((item) => [
@@ -349,6 +356,14 @@ export function buildCandidateReviewProjection(input: {
       actions.push("approve_candidate");
     }
     if (
+      state.state === "manual_review_required" &&
+      audioIntegrityVerified &&
+      preferenceFeedbackAvailable &&
+      human?.decision !== "changes_requested"
+    ) {
+      actions.push("reject_candidate");
+    }
+    if (
       state.state === "finalizing" &&
       selected &&
       humanApproved &&
@@ -388,6 +403,13 @@ export function buildCandidateReviewProjection(input: {
       selected,
       recommended: selected && candidate.technicallyValid && aiApproved,
       finalized,
+      humanPreferenceDecision: human
+        ? human.decision === "approved"
+          ? "selected"
+          : "rejected"
+        : null,
+      preferenceTags: human?.preferenceTags ?? [],
+      preferenceFeedbackAvailable,
       actions,
     };
   });

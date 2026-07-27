@@ -73,6 +73,8 @@ and a v3 checkpoint is preserved rather than resumed as v4.
   outro, and unknown structural roles.
 - Bounded complete-route planning across compatibility, opening, energy arc,
   pacing, finale, target duration, safety, preference, and originality.
+- Versioned local taste learning from explicit Candidate Review selections and
+  rejections only.
 - Style: smooth transitions.
 - Target: 10 minutes; crossfade: 5 seconds.
 - Manual capability: `contained`.
@@ -154,6 +156,29 @@ repeat an earlier draft. If three safe distinct plans do not exist, every
 completed draft is preserved and the workflow explains that it could not
 create another option.
 
+### Explicit taste learning
+
+Candidate Review offers two explicit human signals: **Use as Final** and **Not
+My Taste**. Optional reason tags cover transition smoothness, energy journey,
+song order, section choices, opening, ending, originality, vocal separation,
+and pacing. Playing audio, switching drafts, leaving a draft open, or receiving
+an AI recommendation never creates preference evidence.
+
+The append-only `taste-preferences.json` store uses model version
+`medley-taste-v1`. Each feedback event records only the candidate's registered
+order and transition facts plus the explicit decision and tags; it stores no
+audio or provider text. If a person changes their mind about one candidate,
+the latest explicit decision controls scoring while every earlier event remains
+preserved. At most 500 current decisions influence the model.
+
+Learned taste is a small tie-breaking component of complete-route scoring.
+Current-session Must/Prefer choices remain stronger, and learned taste cannot
+override transition authority, compatibility, safety, target duration, or
+technical validation. Configuration shows active selected/rejected counts,
+the model version, and a plain-language influence summary. **Reset learned
+taste** appends a reset boundary for future arrangements; it never deletes or
+rewrites earlier feedback, sessions, drafts, or finals.
+
 ## Candidate Review and completion truth
 
 Candidate Review is the user-facing destination whenever a rendered draft
@@ -208,7 +233,9 @@ Manual Model mode supports the Gemini and OpenRouter models listed in `src/compo
 
 ## Data, recovery, and retention
 
-Persistent source audio, library records, history, wisdom, checkpoints, candidates, manifests, and completed outputs are user data. The application does not run automatic cleanup over these classes.
+Persistent source audio, library records, history, wisdom, taste-preference
+events, checkpoints, candidates, manifests, and completed outputs are user
+data. The application does not run automatic cleanup over these classes.
 
 - Core JSON stores fail closed on corrupt reads and use atomic writes plus last-known-good backups.
 - Source upload stages, probes, hashes, capacity-checks, and atomically

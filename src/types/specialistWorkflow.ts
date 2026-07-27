@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  MEDLEY_PREFERENCE_MODEL_VERSION,
+  MedleyPreferenceTagSchema,
+} from "./medleyPreferences";
 
 export const SPECIALIST_MODELS = {
   // Automatic v4 calls Gemini directly. These are deliberately not OpenRouter
@@ -300,6 +304,10 @@ export const CandidateHumanReviewSchema = z.strictObject({
   candidateId: Id,
   decision: z.enum(["approved", "changes_requested"]),
   notes: WarningList,
+  preferenceModelVersion: z
+    .literal(MEDLEY_PREFERENCE_MODEL_VERSION)
+    .optional(),
+  preferenceTags: z.array(MedleyPreferenceTagSchema).max(9).optional(),
   reviewedAt: z.string().datetime(),
 });
 
@@ -383,6 +391,9 @@ export type TransitionPreviewArtifact = z.infer<
 >;
 export type TransitionExecutionRequest = z.infer<
   typeof TransitionExecutionRequestSchema
+>;
+export type CandidateHumanReview = z.infer<
+  typeof CandidateHumanReviewSchema
 >;
 export type CandidateManifest = z.infer<typeof CandidateManifestSchema>;
 export type SpecialistHandoff = z.infer<typeof SpecialistHandoffSchema>;

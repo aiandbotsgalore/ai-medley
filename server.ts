@@ -18,6 +18,14 @@ import {
   writeJsonArrayFileAtomic,
 } from "./src/server/jsonStore";
 import {
+  appendCandidatePreferenceFeedback,
+  appendMedleyPreferenceReset,
+  ensureMedleyPreferenceStore,
+  readMedleyPreferenceEvents,
+  readMedleyPreferenceStatus,
+  withMedleyPreferenceLock,
+} from "./src/server/medleyPreferenceStore";
+import {
   commitUploadedFiles,
   deleteLibraryEntryTransactional,
 } from "./src/server/libraryPersistence";
@@ -32,6 +40,10 @@ import {
   analyzeLocalAudioFile,
   analyzeMedleyQuality,
 } from "./src/engine/localAudioAnalysis";
+import {
+  MEDLEY_PREFERENCE_MODEL_VERSION,
+  compileMedleyPreferenceModel,
+} from "./src/types/medleyPreferences";
 import {
   ArrangementPlanSchema,
   AutomaticWorkflowCheckpointSchema,
@@ -275,6 +287,7 @@ const audioDir = path.join(libraryDir, "audio");
 const dbPath = path.join(libraryDir, "db.json");
 const historyPath = path.join(libraryDir, "history.json");
 const wisdomPath = path.join(libraryDir, "wisdom.json");
+const medleyPreferencePath = path.join(libraryDir, "taste-preferences.json");
 const checkpointDir = path.join(libraryDir, "checkpoints");
 
 if (!fs.existsSync(libraryDir)) fs.mkdirSync(libraryDir);
@@ -283,6 +296,7 @@ if (!fs.existsSync(checkpointDir)) fs.mkdirSync(checkpointDir);
 ensureJsonArrayFile(dbPath);
 ensureJsonArrayFile(historyPath);
 ensureJsonArrayFile(wisdomPath);
+ensureMedleyPreferenceStore(medleyPreferencePath);
 
 function isPathInside(childPath: string, parentPath: string) {
   const child = path.resolve(childPath).toLowerCase();
@@ -2674,11 +2688,14 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
   }
 
   const maximumTransitions = calculateAutomaticTransitionBudget(tracks.length);
+  const preferenceEvents = readMedleyPreferenceEvents(medleyPreferencePath);
+  const preferenceModel = compileMedleyPreferenceModel(preferenceEvents);
   const design = buildMedleyDesignPayload({
     tracks,
     userConstraints: userConstraints || {},
     maxTransitions: maximumTransitions,
     wisdom: getWisdom(),
+    preferenceModel,
   });
 
   if (sessionId) {
@@ -2724,7 +2741,10 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
             crossfadeDurationSeconds: Number(userConstraints?.crossfadeDurationSeconds || 0),
           },
           transitionScoringPolicyVersion: TRANSITION_SCORING_POLICY_VERSION,
-          wisdomSnapshotHash: canonicalSha256(getWisdom()),
+          wisdomSnapshotHash: canonicalSha256({
+            wisdom: getWisdom(),
+            preferenceModel,
+          }),
           canonicalBrief: {
             selectedTrackIds,
             userConstraints: userConstraints || {},
@@ -3453,7 +3473,7 @@ app.post("/api/session/human-review", async (req, res) => {
     validateSessionId(sessionId);
     const parsedReview = CandidateHumanReviewSchema.parse(review);
     if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
-      throw new Error("expectedRevision is required for human approval");
+      throw new Error("expectedRevision is required for human review");
     }
     const idempotencyKey = String(
       req.get("Idempotency-Key") || req.body?.idempotencyKey || "",
@@ -3468,9 +3488,25 @@ app.post("/api/session/human-review", async (req, res) => {
           );
         }
         if (state.state !== "manual_review_required") {
-          throw new Error("Human approval is allowed only while manual review is required");
+          throw new Error("Human review is allowed only while manual review is required");
         }
         const manifest = applyCandidateHumanReview(workDir, sessionId, parsedReview);
+        const reviewedCandidate = manifest.candidates.find(
+          (candidate) => candidate.candidateId === parsedReview.candidateId,
+        );
+        const preference =
+          parsedReview.preferenceModelVersion ===
+            MEDLEY_PREFERENCE_MODEL_VERSION &&
+          Boolean(reviewedCandidate?.resolvedTransitions?.length)
+            ? await withMedleyPreferenceLock(async () =>
+                appendCandidatePreferenceFeedback({
+                  filePath: medleyPreferencePath,
+                  sessionId,
+                  manifest,
+                  review: parsedReview,
+                }),
+              )
+            : null;
         if (parsedReview.decision === "approved") {
           transitionAutomaticSessionState({
             workDir,
@@ -3481,6 +3517,7 @@ app.post("/api/session/human-review", async (req, res) => {
         return {
           success: true,
           manifest,
+          preferenceModel: preference?.model ?? null,
           state: readAutomaticSessionState(workDir, sessionId),
         };
       };
@@ -3498,6 +3535,43 @@ app.post("/api/session/human-review", async (req, res) => {
     });
   } catch (error: any) {
     return res.status(409).json({ success: false, error: error.message });
+  }
+});
+
+app.get("/api/preferences", (_req, res) => {
+  try {
+    return res.json({
+      success: true,
+      ...readMedleyPreferenceStatus(medleyPreferencePath),
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post("/api/preferences/reset", async (req, res) => {
+  try {
+    if (req.body?.confirmation !== "RESET_TASTE_LEARNING") {
+      return res.status(400).json({
+        success: false,
+        error: "Explicit taste-learning reset confirmation is required",
+      });
+    }
+    const reset = await withMedleyPreferenceLock(async () =>
+      appendMedleyPreferenceReset({
+        filePath: medleyPreferencePath,
+      }),
+    );
+    return res.json({
+      success: true,
+      appended: reset.appended,
+      model: reset.model,
+      totalEventCount: reset.events.length,
+      message:
+        "Learned taste was reset for future arrangements. Earlier feedback remains preserved as inactive history.",
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 

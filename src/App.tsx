@@ -62,6 +62,10 @@ import {
   type SpecialistStage,
 } from "./types/specialistWorkflow";
 import {
+  MEDLEY_PREFERENCE_MODEL_VERSION,
+  type MedleyPreferenceTag,
+} from "./types/medleyPreferences";
+import {
   getProviderKey,
   getStartConfigurationError,
   migrateMedleyConfigWithNotices,
@@ -2080,7 +2084,10 @@ export default function App() {
     }
   };
 
-  const approveAndFinalizeCandidate = async (candidateId: string) => {
+  const approveAndFinalizeCandidate = async (
+    candidateId: string,
+    preferenceTags: MedleyPreferenceTag[],
+  ) => {
     const sid = sessionIdRef.current;
     const currentView = manualReviewData;
     if (!sid || !currentView) return;
@@ -2105,6 +2112,8 @@ export default function App() {
               candidateId,
               decision: "approved",
               notes: ["Chosen as the final draft in Candidate Review."],
+              preferenceModelVersion: MEDLEY_PREFERENCE_MODEL_VERSION,
+              preferenceTags,
               reviewedAt: new Date().toISOString(),
             },
           }),
@@ -2142,6 +2151,56 @@ export default function App() {
       await fetchCheckpoints();
     } catch (error: any) {
       setCandidateReviewError(error.message || "Could not finalize this draft");
+    } finally {
+      setCandidateReviewBusy(false);
+    }
+  };
+
+  const rejectCandidatePreference = async (
+    candidateId: string,
+    preferenceTags: MedleyPreferenceTag[],
+  ) => {
+    const sid = sessionIdRef.current;
+    const currentView = manualReviewData;
+    if (!sid || !currentView) return;
+    setCandidateReviewBusy(true);
+    setCandidateReviewError(null);
+    try {
+      const candidate = currentView.review.candidates.find(
+        (item) => item.candidateId === candidateId,
+      );
+      if (!candidate?.actions.includes("reject_candidate")) {
+        throw new Error("This draft is not currently eligible for taste feedback");
+      }
+      const response = await fetch("/api/session/human-review", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": `${sid}:human-reject:${candidateId}`,
+        },
+        body: JSON.stringify({
+          sessionId: sid,
+          expectedRevision: currentView.review.stateRevision,
+          review: {
+            candidateId,
+            decision: "changes_requested",
+            notes: ["Explicitly marked as not my taste in Candidate Review."],
+            preferenceModelVersion: MEDLEY_PREFERENCE_MODEL_VERSION,
+            preferenceTags,
+            reviewedAt: new Date().toISOString(),
+          },
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        await refreshCandidateReview(sid).catch(() => {});
+        throw new Error(data.error || "Could not save your taste feedback");
+      }
+      await refreshCandidateReview(sid);
+    } catch (error: any) {
+      setCandidateReviewError(
+        error.message || "Could not save your taste feedback",
+      );
     } finally {
       setCandidateReviewBusy(false);
     }
@@ -2856,7 +2915,12 @@ export default function App() {
                   .catch((error) => setCandidateReviewError(error.message || "Could not refresh candidate status"))
                   .finally(() => setCandidateReviewBusy(false));
               }}
-              onApprove={(candidateId) => void approveAndFinalizeCandidate(candidateId)}
+              onApprove={(candidateId, tags) =>
+                void approveAndFinalizeCandidate(candidateId, tags)
+              }
+              onReject={(candidateId, tags) =>
+                void rejectCandidatePreference(candidateId, tags)
+              }
             />
           ) : (
             <LogPanel

@@ -11,14 +11,14 @@ human selection, and honest completion state.
 - [x] Phase 2: Add bounded time-varying harmony and confidence-rated structural roles.
 - [x] Phase 3: Register, verify, score, and expose rendered transition previews.
 - [x] Phase 4: Complete bounded whole-journey planning and measurable draft originality.
-- [ ] Phase 5: Add append-only, explicit, explainable preference learning and reset.
+- [x] Phase 5: Add append-only, explicit, explainable preference learning and reset.
 - [ ] Phase 6: Run focused, full mocked, build, production, synthetic audio, restart, integrity, and browser gates.
 
 Previously completed:
 
 - [x] Phase 1: Add phrase-aware boundaries and confidence-gated vocal-collision avoidance.
 
-Current phase: Phase 5 append-only, explicit, explainable taste learning.
+Current phase: Phase 6 full release verification.
 
 Execution rule: finish and test each phase before beginning the next. Continue
 autonomously between phases; stop only for protected-data risk, unapproved
@@ -36,6 +36,7 @@ read-only. New behavior is versioned and must not rewrite old session data.
 | Direct `npm exec tsx` local-audio test emitted an Essentia WASM loader failure before reaching the new assertions. | 1 | The repository-standard `npm test` invocation passed the same test and the complete mocked suite; the ad-hoc invocation is not used as a gate. |
 | Repeated direct `npx tsx src/engine/localAudioAnalysis.test.ts` reproduced the known Essentia WASM loader failure before the new failing-first assertions. | 2 | Do not invoke this test directly again. Use TypeScript for the red contract and the repository-standard `npm test` for runtime verification. |
 | Isolated synthetic `npm run test:e2e` passed transition preview render, registration, integrity, range streaming, and Candidate Review assertions, then OpenRouter rejected the existing live audio-review step with 402 because the account has less than its required $0.50 balance—even for the catalog-listed `:free` model. | 1 | No credits, credentials, or provider settings were changed. Preserve the successful local acceptance evidence; keep the live-provider gate explicitly outstanding for Phase 6. |
+| The Phase 5 release-route contract initially reported the two new preference routes were absent from `docs/api-routes.md`. | 1 | Added `GET /api/preferences` and `POST /api/preferences/reset` to the authoritative route inventory; no runtime route changed. |
 
 COMPLETED FOUNDATION PLAN:
 docs/plans/ai-medley-workflow-upgrade-master-plan.md

@@ -187,6 +187,7 @@ assert.equal(review.candidateCount, 1);
 assert.equal(review.maximumCandidates, 3);
 assert.equal(review.candidates[0].reviewSummary, "The second transition is abrupt.");
 assert.equal(review.candidates[0].actions.includes("approve_candidate"), true);
+assert.equal(review.candidates[0].actions.includes("reject_candidate"), true);
 assert.equal(review.candidates[0].audioIntegrityVerified, true);
 assert.equal(review.candidates[0].transitionPreviews.length, 1);
 assert.equal(
@@ -198,6 +199,40 @@ assert.match(
   /previews\/transition-1\/audio$/,
 );
 assert.equal(review.final, null);
+
+const explicitlyRejected = buildCandidateReviewProjection({
+  workDir: root,
+  state,
+  manifest: {
+    ...manifest,
+    humanReviews: [{
+      candidateId: "candidate-001",
+      decision: "changes_requested",
+      notes: ["Not my taste."],
+      preferenceModelVersion: "medley-taste-v1",
+      preferenceTags: ["song_order"],
+      reviewedAt: now,
+    }],
+  },
+  journal: null,
+});
+assert.equal(
+  explicitlyRejected.candidates[0].humanPreferenceDecision,
+  "rejected",
+);
+assert.deepEqual(
+  explicitlyRejected.candidates[0].preferenceTags,
+  ["song_order"],
+);
+assert.equal(
+  explicitlyRejected.candidates[0].actions.includes("reject_candidate"),
+  false,
+);
+assert.equal(
+  explicitlyRejected.candidates[0].actions.includes("approve_candidate"),
+  true,
+  "Rejecting taste feedback must not delete or permanently lock the draft",
+);
 
 const aiRecommended = buildCandidateReviewProjection({
   workDir: root,

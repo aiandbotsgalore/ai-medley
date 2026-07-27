@@ -624,6 +624,7 @@ function findConnectedFallbackJourneys(
     trackPriorities: Object.fromEntries(
       requiredTrackIds.map((trackId) => [trackId, "must"] as const),
     ),
+    preferenceModel: design.preferenceModel,
     maximumJourneys: 32,
     beamWidth: 1_024,
   });
@@ -847,6 +848,7 @@ export function buildValidatedArrangementOptions(
         trackPriorities: Object.fromEntries(
           orderedTrackIds.map((trackId) => [trackId, "must"] as const),
         ),
+        preferenceModel: design.preferenceModel,
       });
       return {
         plan,

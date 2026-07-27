@@ -117,6 +117,31 @@
   the provider request audit unchanged at 14,361 bytes / 4,779 estimated
   tokens and no live provider call.
 
+## 2026-07-26 — Phase 5 explicit taste learning
+
+- The old historical-success boost treated broad completed-medley wisdom as a
+  preference proxy. It has been removed from route scoring; new taste influence
+  comes only from versioned human decisions carrying
+  `preferenceModelVersion: medley-taste-v1`.
+- Candidate Review now records explicit selected or rejected decisions and
+  optional reason tags. The preference event snapshots only registered order,
+  section-pair, style, duration, and beat-alignment facts—never playback,
+  provider recommendations, freeform provider text, or source audio.
+- The event store is atomic, backed up, append-only, idempotent, and serialized
+  across concurrent sessions. A later decision for the same candidate
+  supersedes its earlier scoring effect without erasing either event.
+- Active influence is capped at the latest 500 effective candidate decisions.
+  Rejection tags scope negative evidence so disliking song order does not
+  automatically penalize every transition style. Current track priorities and
+  all local musical/safety constraints remain stronger than learned taste.
+- Reset appends an explicit boundary; prior feedback remains inactive,
+  inspectable history. The preference status API and Configuration UI expose
+  active counts, model version, and plain-language explanations.
+- Phase 5 passed the complete mocked suite, provider payload audit, release
+  route/documentation contract, TypeScript, production build, and an owned-port
+  production startup smoke test. No live provider request or original audio was
+  used.
+
 ## 2026-07-26 — Medley intelligence upgrade
 
 - The current analyzer already exposes tempo, beat/downbeat confidence, a

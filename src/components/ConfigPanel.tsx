@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ListMusic, Sparkles, X } from "lucide-react";
 import { SERVER_MANAGED_API_KEY } from "../constants/provider";
 import type { LibraryFile } from "./LibrarySidebar";
+import type { MedleyPreferenceModel } from "../types/medleyPreferences";
 
 interface ConfigPanelProps {
   config: MedleyConfig;
@@ -225,6 +226,15 @@ export default function ConfigPanel({
     "idle" | "checking" | "available" | "error"
   >("idle");
   const [preflightMessage, setPreflightMessage] = useState("");
+  const [tasteStatus, setTasteStatus] = useState<{
+    model: MedleyPreferenceModel;
+    totalEventCount: number;
+    resetCount: number;
+  } | null>(null);
+  const [tasteState, setTasteState] = useState<
+    "loading" | "ready" | "resetting" | "error"
+  >("loading");
+  const [tasteMessage, setTasteMessage] = useState("");
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -287,6 +297,30 @@ export default function ConfigPanel({
     };
   }, [onClose]);
 
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/preferences")
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || "Could not read learned taste");
+        }
+        if (active) {
+          setTasteStatus(data);
+          setTasteState("ready");
+        }
+      })
+      .catch((error: any) => {
+        if (active) {
+          setTasteState("error");
+          setTasteMessage(error.message || "Could not read learned taste");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const update = (partial: Partial<MedleyConfig>) => {
     const next = { ...local, ...partial };
     setLocal(next);
@@ -329,6 +363,38 @@ export default function ConfigPanel({
     } catch (error: any) {
       setPreflightState("error");
       setPreflightMessage(error.message || "Connection check failed");
+    }
+  };
+
+  const resetTasteLearning = async () => {
+    if (
+      !window.confirm(
+        "Reset learned taste for future medleys? Earlier feedback will remain preserved as inactive history.",
+      )
+    ) return;
+    setTasteState("resetting");
+    setTasteMessage("");
+    try {
+      const response = await fetch("/api/preferences/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: "RESET_TASTE_LEARNING" }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Could not reset learned taste");
+      }
+      setTasteStatus((current) => ({
+        model: data.model,
+        totalEventCount:
+          data.totalEventCount ?? (current?.totalEventCount ?? 0) + 1,
+        resetCount: (current?.resetCount ?? 0) + 1,
+      }));
+      setTasteState("ready");
+      setTasteMessage(data.message || "Learned taste was reset.");
+    } catch (error: any) {
+      setTasteState("error");
+      setTasteMessage(error.message || "Could not reset learned taste");
     }
   };
 
@@ -825,6 +891,82 @@ export default function ConfigPanel({
             </div>
           </div>
         </details>
+
+        <section
+          className="mb-5 rounded-lg border border-[#52E7F2]/15 bg-[#081014] p-3"
+          aria-labelledby="taste-learning-heading"
+        >
+          <div
+            id="taste-learning-heading"
+            className="text-[10px] font-semibold uppercase tracking-widest text-[#8BEAF2]"
+          >
+            Learned taste
+          </div>
+          <p className="mt-2 text-[10px] leading-5 text-[#A0AAAD]">
+            Only your explicit “Use as Final” and “Not My Taste” choices count.
+            Playing a draft or receiving an AI recommendation never teaches the
+            app a preference.
+          </p>
+          {tasteState === "loading" ? (
+            <p role="status" className="mt-3 text-[10px] text-[#768287]">
+              Reading local taste model…
+            </p>
+          ) : tasteStatus ? (
+            <>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-md border border-white/10 bg-black/20 p-2">
+                  <div className="text-sm font-semibold text-white">
+                    {tasteStatus.model.activeEventCount}
+                  </div>
+                  <div className="mt-1 text-[9px] text-[#778287]">Active choices</div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-black/20 p-2">
+                  <div className="text-sm font-semibold text-emerald-200">
+                    {tasteStatus.model.selectedCount}
+                  </div>
+                  <div className="mt-1 text-[9px] text-[#778287]">Selected</div>
+                </div>
+                <div className="rounded-md border border-white/10 bg-black/20 p-2">
+                  <div className="text-sm font-semibold text-rose-200">
+                    {tasteStatus.model.rejectedCount}
+                  </div>
+                  <div className="mt-1 text-[9px] text-[#778287]">Rejected</div>
+                </div>
+              </div>
+              <div className="mt-3 text-[9px] uppercase tracking-wider text-[#667277]">
+                {tasteStatus.model.modelVersion}
+              </div>
+              <ul className="mt-2 space-y-1 text-[10px] leading-5 text-[#9BA6A9]">
+                {tasteStatus.model.explanations.map((explanation) => (
+                  <li key={explanation}>• {explanation}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={resetTasteLearning}
+                disabled={
+                  tasteState === "resetting" ||
+                  tasteStatus.model.activeEventCount === 0
+                }
+                className="mt-3 min-h-11 rounded-lg border border-rose-300/25 px-3 text-[10px] font-semibold uppercase tracking-wider text-rose-200 transition hover:bg-rose-300/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {tasteState === "resetting"
+                  ? "Resetting…"
+                  : "Reset learned taste"}
+              </button>
+            </>
+          ) : null}
+          {tasteMessage && (
+            <p
+              role="status"
+              className={`mt-2 text-[10px] ${
+                tasteState === "error" ? "text-red-300" : "text-emerald-300"
+              }`}
+            >
+              {tasteMessage}
+            </p>
+          )}
+        </section>
 
         {/* Custom Instructions */}
         {local.style === "custom" && (
