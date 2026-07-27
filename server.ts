@@ -214,7 +214,10 @@ import {
   CORRECTION_POLICY_VERSION,
   getAllowedCorrectionPresets,
 } from "./src/server/correctionPolicy";
-import { reconcileStartupState } from "./src/server/startupReconciliation";
+import {
+  projectHistoryReconciliation,
+  reconcileStartupState,
+} from "./src/server/startupReconciliation";
 import {
   analyzeTransitionPreviewFile,
   type TransitionPreviewVocalEvidence,
@@ -5759,7 +5762,8 @@ app.delete("/api/session/:sessionId/discard", async (req, res) => {
 
 // History endpoints
 app.get("/api/history", (req, res) => {
-  res.json(getHistory());
+  const history = getHistory();
+  res.json(projectHistoryReconciliation({ workDir, history }));
 });
 
 app.delete("/api/history/:id", (req, res) => {

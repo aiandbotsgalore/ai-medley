@@ -16,6 +16,11 @@ export type StartupReconciliationRecord = {
   detail: string;
 };
 
+export type ReconciledHistoryEntry<T> = T & {
+  reconciliationStatus: HistoryReconciliationStatus;
+  reconciliationDetail: string;
+};
+
 /**
  * Read-only recovery classification. It deliberately writes nothing, removes
  * nothing, and never upgrades a record to completed based on a single file.
@@ -63,4 +68,31 @@ export function reconcileStartupState(input: {
     records.push({ sessionId, status: "finalization_incomplete", detail: "Finalization transaction remains in progress without a history projection." });
   }
   return records;
+}
+
+/**
+ * Adds read-only recovery facts to history responses. The stored history array
+ * is never rewritten and incomplete sessions without a history entry remain
+ * available through the separate reviewable-session projection.
+ */
+export function projectHistoryReconciliation<
+  T extends { id?: unknown; finalAudioPath?: unknown },
+>(input: {
+  workDir: string;
+  history: T[];
+}): Array<ReconciledHistoryEntry<T>> {
+  const bySessionId = new Map(
+    reconcileStartupState(input).map((record) => [record.sessionId, record]),
+  );
+  return input.history.map((entry) => {
+    const record =
+      typeof entry.id === "string" ? bySessionId.get(entry.id) : undefined;
+    return {
+      ...entry,
+      reconciliationStatus: record?.status ?? "legacy_unverified",
+      reconciliationDetail:
+        record?.detail ??
+        "This history record has no session identifier that can be verified.",
+    };
+  });
 }

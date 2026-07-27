@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEmptyManifest, writeCandidateManifestAtomic } from "./candidateStore";
-import { reconcileStartupState } from "./startupReconciliation";
+import {
+  projectHistoryReconciliation,
+  reconcileStartupState,
+} from "./startupReconciliation";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-medley-reconcile-"));
 try {
@@ -32,6 +35,22 @@ try {
     ],
   });
   assert.deepEqual(records.map((record) => record.status), ["available", "candidate_recoverable", "legacy_unverified"]);
+  const projected = projectHistoryReconciliation({
+    workDir: root,
+    history: [
+      { id: outputSession, finalAudioPath: output, summary: "Available" },
+      {
+        id: candidateSession,
+        finalAudioPath: path.join(root, candidateSession, "missing.mp3"),
+        summary: "Recoverable",
+      },
+    ],
+  });
+  assert.deepEqual(
+    projected.map((entry) => entry.reconciliationStatus),
+    ["available", "candidate_recoverable"],
+  );
+  assert.equal(projected[0].summary, "Available");
   assert.deepEqual(fs.readdirSync(root, { recursive: true }).sort(), before, "reconciliation must not mutate artifacts");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

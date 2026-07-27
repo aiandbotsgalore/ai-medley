@@ -357,6 +357,8 @@ approval or completion.
 
 ### Phase 4 — Recovery and History truth
 
+**Status:** Complete — focused and full offline gates passed 2026-07-27.
+
 **Files:** modify `server.ts`, `src/server/startupReconciliation.ts` and tests
 only if a pure projection helper is needed, `HistoryBrowser.tsx`, `App.tsx`,
 and `src/server/endToEndWorkflow.test.ts`.

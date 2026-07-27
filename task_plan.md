@@ -120,7 +120,7 @@ changing Automatic v4 authority or any protected user artifact.
 - [x] Phase 1: truthful presentation foundation and session shell.
 - [x] Phase 2: preparation workspace and transactional configuration.
 - [x] Phase 3: production status and diagnostics.
-- [ ] Phase 4: recovery and History truth.
+- [x] Phase 4: recovery and History truth.
 - [ ] Phase 5: Candidate Review refinement.
 - [ ] Phase 6: responsive, accessibility, documentation, and release closure.
 
@@ -134,4 +134,4 @@ successfully. Browser automation could not bootstrap because the bundled
 CommonJS helper crossed a user-level ESM package boundary. No user-level file
 was modified and no alternate browser mechanism was silently substituted.
 
-Current phase: Phase 4 — recovery and History truth.
+Current phase: Phase 5 — Candidate Review refinement.

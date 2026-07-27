@@ -808,3 +808,15 @@
 - Phase 3 verification passed the complete `npm test`, `npm run lint`,
   `npm run build`, `npm run test:production-start` on owned port 40866, and
   `git diff --check`. No live provider call ran.
+- Phase 4 complete: GET History now adds read-only reconciliation status and
+  detail without rewriting stored records. History merges preserved
+  reviewable sessions into a Needs your attention section, opens their
+  authoritative Candidate Review projection immediately, distinguishes every
+  startup-reconciliation state with text and icon, gates downloads on
+  available/verified evidence, and keeps a history card visible when deletion
+  fails.
+- Phase 4 verification passed focused reconciliation/accessibility tests, the
+  complete `npm test`, `npm run lint`, `npm run build`,
+  `npm run test:production-start` on owned port 40051, and
+  `git diff --check`. The deliberately live E2E script was not invoked during
+  this provider-free GUI phase.

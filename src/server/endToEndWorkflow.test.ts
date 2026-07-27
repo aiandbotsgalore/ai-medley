@@ -626,6 +626,8 @@ try {
   const history = (await jsonRequest("/api/history")) as Array<any>;
   assert.equal(history.length, 1);
   assert.equal(history[0].candidateId, "candidate-002");
+  assert.equal(history[0].reconciliationStatus, "available");
+  assert.match(history[0].reconciliationDetail, /exists/i);
   const wisdom = JSON.parse(
     fs.readFileSync(path.join(dataRoot, "library", "wisdom.json"), "utf8"),
   );

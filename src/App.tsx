@@ -2403,6 +2403,32 @@ export default function App() {
     setActiveTab("workshop");
   };
 
+  const openReviewableFromHistory = (review: CandidateReviewProjection) => {
+    setSessionId(review.sessionId);
+    sessionIdRef.current = review.sessionId;
+    setManualReviewData({
+      success: true,
+      state: {
+        stateRevision: review.stateRevision,
+        state: review.state,
+      },
+      manifest: null,
+      review,
+    });
+    setCandidateReviewError(null);
+    setStatus(
+      review.status === "finalized" && review.final?.integrityVerified
+        ? "completed"
+        : "manual_review_required",
+    );
+    setActiveTab("workshop");
+    void refreshCandidateReview(review.sessionId).catch((error) => {
+      setCandidateReviewError(
+        error?.message || "Could not refresh this preserved session.",
+      );
+    });
+  };
+
   const preAnalyzeLibrary = async (
     lib: LibraryFile[],
     signal: AbortSignal,
@@ -2746,7 +2772,10 @@ export default function App() {
             className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
           {activeTab === "history" ? (
-            <HistoryBrowser onLoadSession={loadFromHistory} />
+            <HistoryBrowser
+              onLoadSession={loadFromHistory}
+              onOpenReviewable={openReviewableFromHistory}
+            />
           ) : isInputStage ? (
             <div className="custom-scrollbar flex-1 overflow-y-auto p-4 md:p-8">
               <div className="mx-auto w-full max-w-3xl">
