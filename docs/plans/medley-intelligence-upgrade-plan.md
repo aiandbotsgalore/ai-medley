@@ -1,7 +1,6 @@
 # Medley Intelligence Upgrade Plan
 
-Status: active — phrase/vocal, harmonic/structural, transition-audition, and
-global-planning stages complete; taste learning is next
+Status: complete — all intelligence stages and release gates verified
 
 ## Goal
 
@@ -73,9 +72,16 @@ The implementation remains local-first:
 
 ### Phase 6 — Verification
 
-- Run focused tests after every phase.
-- Run the complete mocked suite, lint, build, and synthetic FFmpeg checks.
-- Verify candidate visibility, immutable history, final integrity, and restart.
+- [x] Run focused tests after every phase.
+- [x] Run the complete mocked suite, lint, build, production-start, and
+  synthetic FFmpeg checks.
+- [x] Verify candidate visibility, immutable history, final integrity,
+  preference persistence, and restart.
+- [x] Verify the production UI and console in an isolated browser session.
+- [x] Exercise catalog-listed free OpenRouter text/tool and strict-structured
+  routes. The provider's live audio route remains externally unavailable until
+  the account meets OpenRouter's stated $0.50 minimum audio balance; this exact
+  402 is reported without masking any other provider failure.
 
 ## Non-goals
 

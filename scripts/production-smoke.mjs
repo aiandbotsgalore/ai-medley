@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-medley-production-smoke-"));
+const parent = fs.mkdtempSync(
+  path.join(os.tmpdir(), "ai-medley-production-smoke-"),
+);
+// Keep the configured root absent so production startup proves it can safely
+// initialize a brand-new data location instead of relying on the test to
+// pre-create it.
+const root = path.join(parent, "fresh-data-root");
 const port = 31000 + Math.floor(Math.random() * 10000);
 const child = spawn(process.execPath, ["dist/server.js"], {
   cwd: process.cwd(),
@@ -45,5 +51,5 @@ try {
     new Promise((resolve) => setTimeout(resolve, 5_000)),
   ]);
   if (child.exitCode === null) child.kill("SIGKILL");
-  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(parent, { recursive: true, force: true });
 }

@@ -279,7 +279,7 @@ app.use(express.json({ limit: "50mb" }));
 // Ensure working directory exists
 const workDir = startup.workDir;
 if (!fs.existsSync(workDir)) {
-  fs.mkdirSync(workDir);
+  fs.mkdirSync(workDir, { recursive: true });
 }
 
 const libraryDir = startup.libraryDir;
@@ -290,9 +290,10 @@ const wisdomPath = path.join(libraryDir, "wisdom.json");
 const medleyPreferencePath = path.join(libraryDir, "taste-preferences.json");
 const checkpointDir = path.join(libraryDir, "checkpoints");
 
-if (!fs.existsSync(libraryDir)) fs.mkdirSync(libraryDir);
-if (!fs.existsSync(audioDir)) fs.mkdirSync(audioDir);
-if (!fs.existsSync(checkpointDir)) fs.mkdirSync(checkpointDir);
+if (!fs.existsSync(libraryDir)) fs.mkdirSync(libraryDir, { recursive: true });
+if (!fs.existsSync(audioDir)) fs.mkdirSync(audioDir, { recursive: true });
+if (!fs.existsSync(checkpointDir))
+  fs.mkdirSync(checkpointDir, { recursive: true });
 ensureJsonArrayFile(dbPath);
 ensureJsonArrayFile(historyPath);
 ensureJsonArrayFile(wisdomPath);

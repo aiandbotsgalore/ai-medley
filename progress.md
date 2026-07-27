@@ -726,6 +726,25 @@
 - Phase 5 release gate complete: full `npm test`, TypeScript, production build,
   owned-port production smoke, and whitespace checks pass. Provider payload
   size remains 14,361 bytes / 4,779 estimated tokens.
+- Phase 6 found and fixed fresh-root startup: every server-owned directory is
+  now created recursively, and production smoke proves startup when the
+  configured `AI_MEDLEY_DATA_ROOT` does not exist beforehand.
+- Isolated preference API verification passed: invalid reset confirmation was
+  rejected, explicit reset appended a boundary event, and a production restart
+  preserved that event with zero active influence.
+- Browser acceptance passed on the rebuilt production UI: the Learned Taste
+  region showed honest zero counts and disabled reset, OpenRouter routing copy
+  matched runtime behavior, and the browser console contained no errors.
+- Final `npm run test:full`, `npm run lint`, `npm run build`, and
+  `npm run test:production-start` passed. The E2E flow rendered and streamed a
+  registered preview, preserved two immutable drafts, required human
+  selection, promoted and verified the chosen synthetic MP3, checked
+  byte-identical download, and restored state. Live free text/tool and
+  structured OpenRouter checks passed.
+- The only unavailable external check is live OpenRouter audio review: the
+  provider requires a $0.50 minimum account balance even for the selected
+  catalog-listed `:free` audio model. The test reports only that exact 402 as an
+  unavailable gate and keeps every other provider failure fatal.
 - Created the active staged plan and began Phase 0 contract tracing.
 - Located the analyzer, persistence contract, design scoring, AI Best Mix
   curation, and route/operator contracts.

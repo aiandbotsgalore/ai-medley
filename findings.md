@@ -142,6 +142,30 @@
   production startup smoke test. No live provider request or original audio was
   used.
 
+## 2026-07-26 — Phase 6 startup verification finding
+
+- The previous production smoke pre-created `AI_MEDLEY_DATA_ROOT`, masking an
+  `ENOENT` failure for a valid brand-new configured root. Server-owned
+  work/library/audio/checkpoint directory creation is now recursive, and the
+  smoke gate deliberately launches against a nonexistent child root.
+- An isolated reset boundary persisted across a real production server restart:
+  the append-only event remained registered, active influence stayed at zero,
+  and no user data or repository artifact was involved.
+- Browser verification found no console errors. Configuration exposed the
+  versioned zero-feedback model honestly, kept reset disabled with no active
+  choices, and stated that playback and AI recommendations do not teach the
+  model. Two stale "Direct Gemini" sentences were corrected to describe the
+  actual OpenRouter-only Automatic route.
+- `npm run test:full` passed the mocked suite, strict schemas, payload audit,
+  release contract, isolated synthetic FFmpeg render, registered preview
+  streaming, two immutable candidates, mandatory human choice, verified final
+  promotion, byte-identical download, persistence/restart checks, and live
+  catalog-listed free OpenRouter text/tool plus structured-output routes.
+- OpenRouter still rejects live audio review with its account-level 402:
+  "This request requires at least $0.50 in balance for audio." The E2E harness
+  treats only that exact response as an unavailable external gate and continues
+  every deterministic local assertion; other provider errors still fail.
+
 ## 2026-07-26 — Medley intelligence upgrade
 
 - The current analyzer already exposes tempo, beat/downbeat confidence, a

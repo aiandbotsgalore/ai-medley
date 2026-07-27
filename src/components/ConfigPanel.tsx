@@ -460,10 +460,15 @@ export default function ConfigPanel({
               Automatic mix
             </div>
             <p className="mt-1 text-[10px] text-[#AAA]">
-              Direct Gemini Pro plans and reviews the whole mix; Gemini Flash handles targeted follow-up reviews. Rendering stays local.
+              OpenRouter routes the configured arrangement model and whole-mix
+              reviewer; a separate OpenRouter model handles targeted follow-up
+              reviews. Rendering stays local.
             </p>
             <p className="mt-2 text-[10px] text-amber-100/80">
-              Automatic review sends the rendered candidate to Gemini. If it finds a problem, only the affected transition previews are sent for follow-up; original library tracks stay local.
+              Automatic review sends the rendered candidate through OpenRouter.
+              If it finds a problem, only the affected registered transition
+              previews are sent for follow-up; original library tracks stay
+              local.
             </p>
           </div>
         )}

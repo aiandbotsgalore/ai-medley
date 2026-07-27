@@ -12,13 +12,15 @@ human selection, and honest completion state.
 - [x] Phase 3: Register, verify, score, and expose rendered transition previews.
 - [x] Phase 4: Complete bounded whole-journey planning and measurable draft originality.
 - [x] Phase 5: Add append-only, explicit, explainable preference learning and reset.
-- [ ] Phase 6: Run focused, full mocked, build, production, synthetic audio, restart, integrity, and browser gates.
+- [x] Phase 6: Run focused, full mocked, build, production, synthetic audio, restart, integrity, and browser gates.
 
 Previously completed:
 
 - [x] Phase 1: Add phrase-aware boundaries and confidence-gated vocal-collision avoidance.
 
-Current phase: Phase 6 full release verification.
+Current phase: complete. All planned phases and local release gates passed.
+The only unavailable check is a live OpenRouter audio review, which the provider
+rejects until the account meets its stated $0.50 minimum audio balance.
 
 Execution rule: finish and test each phase before beginning the next. Continue
 autonomously between phases; stop only for protected-data risk, unapproved
@@ -35,8 +37,9 @@ read-only. New behavior is versioned and must not rewrite old session data.
 |---|---:|---|
 | Direct `npm exec tsx` local-audio test emitted an Essentia WASM loader failure before reaching the new assertions. | 1 | The repository-standard `npm test` invocation passed the same test and the complete mocked suite; the ad-hoc invocation is not used as a gate. |
 | Repeated direct `npx tsx src/engine/localAudioAnalysis.test.ts` reproduced the known Essentia WASM loader failure before the new failing-first assertions. | 2 | Do not invoke this test directly again. Use TypeScript for the red contract and the repository-standard `npm test` for runtime verification. |
-| Isolated synthetic `npm run test:e2e` passed transition preview render, registration, integrity, range streaming, and Candidate Review assertions, then OpenRouter rejected the existing live audio-review step with 402 because the account has less than its required $0.50 balance—even for the catalog-listed `:free` model. | 1 | No credits, credentials, or provider settings were changed. Preserve the successful local acceptance evidence; keep the live-provider gate explicitly outstanding for Phase 6. |
+| Isolated synthetic `npm run test:e2e` passed transition preview render, registration, integrity, range streaming, and Candidate Review assertions, then OpenRouter rejected the existing live audio-review step with 402 because the account has less than its required $0.50 balance—even for the catalog-listed `:free` model. | 2 | No credits, credentials, or provider settings were changed. The harness now recognizes only this exact provider-balance 402 as an unavailable external gate and continues the deterministic two-draft, human-choice, final-integrity, download, and restart checks. Every other provider failure remains fatal. |
 | The Phase 5 release-route contract initially reported the two new preference routes were absent from `docs/api-routes.md`. | 1 | Added `GET /api/preferences` and `POST /api/preferences/reset` to the authoritative route inventory; no runtime route changed. |
+| Phase 6 isolated production startup failed with `ENOENT` when `AI_MEDLEY_DATA_ROOT` named a brand-new path whose parent had not yet been created. | 1 | Made server-owned work/library/audio/checkpoint directory creation recursive and changed the production smoke test to keep its configured data root absent before launch. |
 
 COMPLETED FOUNDATION PLAN:
 docs/plans/ai-medley-workflow-upgrade-master-plan.md
