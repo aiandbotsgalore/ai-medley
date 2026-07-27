@@ -103,3 +103,36 @@ candidate, verified byte identity/decoding, and restored final state.
 - None for this documentation phase after its containing commit is published.
 - Future implementation must begin from `docs/current-operations.md`,
   `AGENTS.md`, and this ledger rather than a dated audit or archived plan.
+
+---
+
+## Active goal — professional GUI/UX redesign
+
+Authoritative plan: `docs/plans/gui-ux-redesign-plan.md`
+
+Goal Mode objective: autonomously complete the approved v4 GUI/UX audit,
+experience design, sequential implementation, and release verification without
+changing Automatic v4 authority or any protected user artifact.
+
+- [x] Deliverable 1: strict read-only evidence-based audit.
+- [x] Deliverable 2: experience design and screen specifications.
+- [x] Deliverable 3: phased plan, risks, tests, and rollback boundaries.
+- [x] Phase 1: truthful presentation foundation and session shell.
+- [ ] Phase 2: preparation workspace and transactional configuration.
+- [ ] Phase 3: production status and diagnostics.
+- [ ] Phase 4: recovery and History truth.
+- [ ] Phase 5: Candidate Review refinement.
+- [ ] Phase 6: responsive, accessibility, documentation, and release closure.
+
+Execution rule: finish and verify each phase before beginning the next.
+Continue autonomously between phases. Stop only for protected-data risk,
+provider cost/original-audio upload, invariant conflict, an unavoidable product
+decision, or a repeated external/tool blocker.
+
+Audit constraint: the isolated production server started and was stopped
+successfully. Browser automation could not bootstrap because the bundled
+CommonJS helper crossed a user-level ESM package boundary. No user-level file
+was modified and no alternate browser mechanism was silently substituted.
+
+Current phase: Phase 2 — preparation workspace and transactional
+configuration.

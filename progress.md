@@ -765,3 +765,27 @@
   estimated tokens). No live provider call was made.
 - No audio, candidate, final, session, history, wisdom, checkpoint, or
   environment artifact has been changed.
+
+# 2026-07-27 — GUI/UX redesign
+
+- Created the approved Goal Mode objective.
+- Completed the strict read-only architecture, journey, state-ownership,
+  component, accessibility, responsive, and visual audit.
+- Started and stopped an isolated blank-credential production server without
+  touching repository or protected data.
+- Completed the “Mastering Desk” information architecture, visual direction,
+  wireframes, screen specifications, interaction flows, component hierarchy,
+  keyboard behavior, self-critique, phased implementation plan, risks,
+  rollbacks, and release gates in
+  `docs/plans/gui-ux-redesign-plan.md`.
+- Next: implement Phase 1’s pure presentation adapter and truthful session
+  shell, then pass its full offline release gate before continuing.
+- Phase 1 complete: added a pure workflow-presentation adapter with explicit
+  verified-final gating, the non-navigational Session Tape, human header
+  wording, visible SSE reconnection notices, Automatic/Manual action scoping,
+  semantic studio tokens, and removal of duplicate cancel, decorative output
+  claims, runtime style injection, and continuous shimmer.
+- Phase 1 verification passed the focused presentation test, complete
+  `npm test`, `npm run lint`, `npm run build`,
+  `npm run test:production-start` on owned port 40402, and
+  `git diff --check`. No live provider call ran.

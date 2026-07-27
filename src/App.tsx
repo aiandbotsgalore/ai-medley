@@ -89,6 +89,8 @@ import {
 import { parseManualToolCall } from "./engine/manualToolContracts";
 import { redactSensitive } from "./server/redaction";
 import { getAdjacentTab } from "./utils/accessibility";
+import WorkflowStageRail from "./components/WorkflowStageRail";
+import { deriveWorkflowPresentation } from "./utils/workflowPresentation";
 
 type AppStatus = "idle" | "uploading" | "running" | "manual_review_required" | "completed" | "error";
 
@@ -317,7 +319,11 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const { connect: connectSSE, disconnect: disconnectSSE } = useSSEStream();
+  const {
+    connect: connectSSE,
+    disconnect: disconnectSSE,
+    streamStatus,
+  } = useSSEStream();
   const sessionIdRef = useRef<string | null>(null);
 
   const refreshCandidateReview = useCallback(async (
@@ -2524,13 +2530,35 @@ export default function App() {
   const isInputStage = isIdle || isUploading;
   const selectedLibrary = library.filter((file) => selectedTrackIds.includes(file.id));
   const canStart = selectedLibrary.length >= 2 && hasProviderKey && configLoaded;
+  const workflowPresentation = deriveWorkflowPresentation({
+    status,
+    review: manualReviewData?.review,
+    selectedTrackCount: selectedLibrary.length,
+    libraryTrackCount: library.length,
+    configLoaded,
+    hasProviderCredential: hasProviderKey,
+    providerLabel:
+      config.modelMode === "automatic"
+        ? "OpenRouter"
+        : config.provider === "gemini"
+          ? "Gemini"
+          : "OpenRouter",
+    currentPhase:
+      metricsManager.metrics?.phase ?? sessionManager.currentPhase ?? null,
+    preAnalysisProgress: metricsManager.preAnalysisProgress,
+    renderProgress: metricsManager.renderProgress,
+    streamStatus,
+    errorMessage,
+    legacyFinalAvailable:
+      Boolean(sessionId) && legacyHistoryFinalSessionId === sessionId,
+  });
   const isCandidateReviewView =
     activeTab === "workshop" &&
     (status === "manual_review_required" || status === "completed") &&
     Boolean(manualReviewData?.review);
 
   return (
-    <div className="min-h-[100dvh] md:h-[100dvh] bg-[#060606] text-[#E0E0E0] font-sans flex flex-col overflow-y-auto overflow-x-hidden md:overflow-hidden selection:bg-[#00F0FF]/30">
+    <div className="min-h-[100dvh] bg-[var(--surface-deep)] text-[var(--text-primary)] selection:bg-[var(--signal-creative)]/25 md:h-[100dvh] overflow-y-auto overflow-x-hidden md:overflow-hidden flex flex-col">
       <Header
         status={status}
         provider={
@@ -2542,11 +2570,26 @@ export default function App() {
             : modelFallback.activeModel
         }
         currentRole={config.modelMode === "automatic" ? specialistRole : null}
+        currentTask={workflowPresentation.title}
+        tone={workflowPresentation.tone}
+        allowModelSwitch={config.modelMode === "manual"}
         onConfigClick={() => setShowConfig(true)}
         onForceModelSwitch={() => forceModelSwitchRef.current?.()}
         onCancel={handleCancel}
         onNewSession={handleNewSession}
       />
+      {activeTab === "workshop" && (
+        <WorkflowStageRail presentation={workflowPresentation} />
+      )}
+      {activeTab === "workshop" && workflowPresentation.connectionNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/8 px-4 py-2 text-center text-xs text-[var(--signal-creative)]"
+        >
+          {workflowPresentation.connectionNotice}
+        </div>
+      )}
       {showConfig && (
         <ConfigPanel
           config={config}
@@ -2612,7 +2655,7 @@ export default function App() {
                     : "text-[#AAA] hover:text-white border border-transparent"
                 }`}
               >
-                {tab}
+                {tab === "workshop" ? "Session" : "History"}
               </button>
             ))}
           </div>
@@ -2690,9 +2733,9 @@ export default function App() {
                 {/* Render progress bar */}
                 {metricsManager.renderProgress &&
                   metricsManager.renderProgress.percent < 100 && (
-                    <div className="flex items-center gap-3 ml-4 min-w-[260px] animate-pulse">
-                      <span className="text-[#FF00F0] text-[9px] uppercase tracking-wider font-bold">
-                        [FFMPEG ENCODING]
+                    <div className="flex items-center gap-3 ml-4 min-w-[260px]">
+                      <span className="text-[var(--signal-creative)] text-[10px] font-semibold">
+                        Rendering audio
                       </span>
                       <div
                         role="progressbar"
@@ -2703,7 +2746,7 @@ export default function App() {
                         className="flex-1 h-1.5 bg-[#1A1A1A] rounded-full overflow-hidden relative"
                       >
                         <div
-                          className="h-full bg-gradient-to-r from-[#FF00F0] to-[#00F0FF] transition-all duration-200"
+                          className="h-full bg-[var(--signal-creative)] transition-all duration-200"
                           style={{
                             width: `${metricsManager.renderProgress.percent}%`,
                           }}
@@ -2741,14 +2784,6 @@ export default function App() {
                     </div>
                   )}
 
-                {/* Cancel Button in Status Bar */}
-                <button
-                  onClick={handleCancel}
-                  className="ml-4 px-3 py-1 rounded-md border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 font-mono text-[10px] uppercase tracking-wider transition-all flex items-center gap-1.5 shrink-0"
-                >
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
-                  Cancel Render
-                </button>
               </div>
             </div>
           )}
@@ -2776,7 +2811,7 @@ export default function App() {
                   Drop Audio Files Here
                 </h2>
                 <p id="audio-upload-help" className="text-[#AAA] text-[12px]">
-                  MP3, WAV, FLAC, AAC, OGG • Click to browse
+                  MP3, WAV, FLAC, AAC, or OGG · Click to browse
                 </p>
                 <input
                   id="audio-file-upload"
@@ -2889,7 +2924,7 @@ export default function App() {
                 className="mt-10 min-h-11 px-10 py-3.5 bg-gradient-to-r from-[#00F0FF] to-[#0080FF] text-black text-[12px] font-bold uppercase rounded-xl hover:shadow-xl hover:shadow-[#00F0FF]/20 transition-all duration-300 disabled:opacity-100 disabled:from-[#555] disabled:to-[#555] disabled:text-white disabled:cursor-not-allowed disabled:shadow-none flex items-center gap-2 group"
               >
                 <Play className="w-4 h-4" />
-                Initialize Architecture
+                Create medley drafts
               </button>
               {library.length < 2 && library.length > 0 && (
                 <p className="mt-3 text-[10px] text-[#AAA] font-mono">
@@ -2983,32 +3018,9 @@ export default function App() {
               </div>
             </div>
             <div className="flex-1 h-1.5 bg-[#111] rounded-full opacity-20" />
-            <div className="hidden sm:block text-[10px] font-mono text-[#AAA]">
-              44.1kHz • Stereo • 320kbps
-            </div>
           </>
         )}
       </footer>}
-
-      <style
-        dangerouslySetInnerHTML={{
-          __html: `
-        * { font-family: 'Segoe UI', ui-sans-serif, system-ui, -apple-system, sans-serif; }
-        code, .font-mono { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace !important; }
-        .custom-scrollbar::-webkit-scrollbar { width: 5px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #222; border-radius: 3px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #444; }
-        @keyframes shimmer {
-          0% { transform: translateX(-100%); }
-          100% { transform: translateX(100%); }
-        }
-        .animate-shimmer { animation: shimmer 2s infinite; }
-        input[type="range"] { height: 44px; }
-        input[type="range"]::-webkit-slider-thumb { width: 24px; height: 24px; }
-      `,
-        }}
-      />
     </div>
   );
 }

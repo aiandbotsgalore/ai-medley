@@ -821,3 +821,27 @@ Sources:
   Those protected artifacts were neither used nor modified by this task.
 - The configured OpenRouter key appears in neither the scoped diff nor the
   isolated production build. `.env` and `.env.local` remain ignored/untracked.
+
+## 2026-07-27 — GUI/UX redesign audit
+
+- Automatic v4 state, the candidate manifest, Candidate Review projection, and
+  finalization journal already provide strong truth. The primary UX defect is
+  fragmented translation across the header, phase bar, logs, metrics, sidebars,
+  and component-local inference.
+- Candidate Review is the strongest existing surface and is the quality floor.
+  Library preparation, progress, Settings, and History need the largest change.
+- Critical findings are broad client-owned readiness/completion wording,
+  History’s missing reconciliation view, and false Configuration Apply
+  semantics.
+- OpenRouter credential presence is labeled READY without preflight proof, and
+  FFmpeg is hard-coded READY. The redesign uses exact configured, online, and
+  verified language.
+- Responsive behavior relies mainly on one `md` breakpoint. Fixed sidebars,
+  nested scrolling, and compact status strips are weak at narrow desktop and
+  zoom-equivalent widths.
+- The design is a calm “Mastering Desk”: non-navigational Session Tape, Copper
+  creative emphasis, Tide reserved for verified/safe evidence, sentence-case
+  typography, and diagnostics behind a disclosure.
+- The isolated blank-credential server was stopped. Browser-control bootstrap
+  was blocked by a CommonJS/ESM boundary outside the repository; the user’s
+  package file was not changed.
