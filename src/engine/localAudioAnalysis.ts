@@ -19,6 +19,17 @@ const require = createRequire(import.meta.url);
 const TARGET_SAMPLE_RATE = 44100;
 const FRAME_SIZE = 2048;
 const SPECTRAL_HOP_SEC = 0.5;
+const MAX_TONAL_WINDOWS = 240;
+
+type StructuralRole =
+  | "intro"
+  | "verse_like"
+  | "chorus_like"
+  | "breakdown"
+  | "build"
+  | "drop"
+  | "outro"
+  | "unknown";
 
 export interface LocalAnalysisV2 {
   schemaVersion: "local_audio_analysis_v2";
@@ -57,6 +68,7 @@ export interface LocalAnalysisV2 {
       timeSec: number;
       barIndex: number;
       phraseIndex: number;
+      hierarchyBars: 4 | 8 | 16;
       confidence: number;
     }>;
     warnings: string[];
@@ -110,6 +122,24 @@ export interface LocalAnalysisV2 {
     scale: "major" | "minor" | null;
     confidence: number;
     source: "internal_chroma" | "essentia" | "unavailable";
+    timeline: {
+      method: "bounded_local_chroma_v1";
+      confidence: number;
+      windows: Array<{
+        startSec: number;
+        endSec: number;
+        chroma: number[];
+        keyEstimate: string | null;
+        scale: "major" | "minor" | null;
+        keyConfidence: number;
+        chordEstimate: string | null;
+        chordConfidence: number;
+        stability: number;
+        changeStrength: number;
+        confidence: number;
+      }>;
+      warnings: string[];
+    };
     warnings: string[];
   };
   loudness: {
@@ -131,8 +161,11 @@ export interface LocalAnalysisV2 {
       | "intro_candidate"
       | "first_strong_entrance"
       | "chorus_like_candidate"
+      | "verse_like_candidate"
       | "breakdown_or_reset_candidate"
       | "pre_finale_build_candidate"
+      | "drop_candidate"
+      | "structural_unknown_candidate"
       | "finale_candidate"
       | "clean_exit_candidate"
       | "beat_aligned_candidate"
@@ -149,6 +182,16 @@ export interface LocalAnalysisV2 {
     vocalPresenceProbability: number;
     vocalConfidence: number;
     vocalState: "likely_vocal" | "likely_instrumental" | "unknown";
+    structuralRole: StructuralRole;
+    structuralRoleConfidence: number;
+    structuralRoleScores: Record<StructuralRole, number>;
+    localKeyEstimate: string | null;
+    localScale: "major" | "minor" | null;
+    localKeyConfidence: number;
+    localChordEstimate: string | null;
+    localChordConfidence: number;
+    harmonicStability: number;
+    harmonicChangeStrength: number;
     energy: number;
     spectralBrightness: number;
     onsetDensity: number;
@@ -540,6 +583,7 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
     flatness: number;
     voiceBandRatio: number;
     harmonicRichness: number;
+    chroma: number[];
   }> = [];
   const chroma = new Array(12).fill(0);
   let previous: number[] | null = null;
@@ -549,6 +593,18 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
     for (let i = 0; i < FRAME_SIZE; i++) frame[i] = raw[offset + i] * window[i];
     const magnitudes = fftMagnitude(frame);
     const stats = spectralStats(magnitudes, TARGET_SAMPLE_RATE);
+    const frameChroma = new Array(12).fill(0);
+    const binHz = TARGET_SAMPLE_RATE / 2 / Math.max(1, magnitudes.length);
+    for (let i = 1; i < magnitudes.length; i++) {
+      const pitchClass = pitchClassForFrequency(i * binHz);
+      if (pitchClass === null) continue;
+      frameChroma[pitchClass] += magnitudes[i];
+      chroma[pitchClass] += magnitudes[i];
+    }
+    const frameChromaMax = Math.max(...frameChroma, 1e-12);
+    const normalizedFrameChroma = frameChroma.map((value) =>
+      round(value / frameChromaMax),
+    );
     centroids.push(stats.centroid);
     rolloffs.push(stats.rolloff);
     flatnesses.push(stats.flatness);
@@ -570,6 +626,7 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
       harmonicRichness: round(
         harmonicRichness(magnitudes, TARGET_SAMPLE_RATE),
       ),
+      chroma: normalizedFrameChroma,
     });
 
     const norm = magnitudes.map(
@@ -588,11 +645,6 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
     }
     previous = norm;
 
-    const binHz = TARGET_SAMPLE_RATE / 2 / Math.max(1, magnitudes.length);
-    for (let i = 1; i < magnitudes.length; i++) {
-      const pitchClass = pitchClassForFrequency(i * binHz);
-      if (pitchClass !== null) chroma[pitchClass] += magnitudes[i];
-    }
   }
 
   const centroidStats = minMaxAverage(centroids);
@@ -637,12 +689,28 @@ function buildPhraseGrid(
   );
   const boundaries = beats
     .filter((_beat, index) => index % phraseBeats === 0)
-    .map((timeSec, phraseIndex) => ({
-      timeSec: round(Math.max(0, Math.min(duration, timeSec)), 3),
-      barIndex: phraseIndex * phraseBars,
-      phraseIndex,
-      confidence,
-    }))
+    .map((timeSec, phraseIndex) => {
+      const barIndex = phraseIndex * phraseBars;
+      const hierarchyBars: 4 | 8 | 16 =
+        barIndex % 16 === 0 ? 16 : barIndex % 8 === 0 ? 8 : 4;
+      return {
+        timeSec: round(Math.max(0, Math.min(duration, timeSec)), 3),
+        barIndex,
+        phraseIndex,
+        hierarchyBars,
+        confidence: round(
+          Math.min(
+            0.86,
+            confidence +
+              (hierarchyBars === 16
+                ? 0.1
+                : hierarchyBars === 8
+                  ? 0.05
+                  : 0),
+          ),
+        ),
+      };
+    })
     .filter(
       (boundary, index, list) =>
         boundary.timeSec <= duration &&
@@ -784,6 +852,179 @@ function estimateKey(chroma: number[]) {
     keyEstimate: `${best.key} ${best.scale}`,
     scale: best.scale,
     confidence: round(Math.min(0.72, confidence + 0.18)),
+  };
+}
+
+function cosineSimilarity(left: number[], right: number[]) {
+  const length = Math.min(left.length, right.length);
+  let dot = 0;
+  let leftMagnitude = 0;
+  let rightMagnitude = 0;
+  for (let index = 0; index < length; index++) {
+    dot += left[index] * right[index];
+    leftMagnitude += left[index] ** 2;
+    rightMagnitude += right[index] ** 2;
+  }
+  if (leftMagnitude <= 1e-12 || rightMagnitude <= 1e-12) return 0;
+  return clamp01(dot / Math.sqrt(leftMagnitude * rightMagnitude));
+}
+
+function estimateChord(chroma: number[]) {
+  const names = [
+    "C",
+    "C#",
+    "D",
+    "D#",
+    "E",
+    "F",
+    "F#",
+    "G",
+    "G#",
+    "A",
+    "A#",
+    "B",
+  ];
+  const normalizedTotal = chroma.reduce((sum, value) => sum + value, 0);
+  if (normalizedTotal <= 1e-6) {
+    return { chordEstimate: null, confidence: 0 };
+  }
+  const normalized = chroma.map((value) => value / normalizedTotal);
+  const candidates: Array<{
+    chordEstimate: string;
+    score: number;
+  }> = [];
+  for (let root = 0; root < 12; root++) {
+    for (const [suffix, third] of [
+      ["", 4],
+      ["m", 3],
+    ] as const) {
+      const triad = new Set([root, (root + third) % 12, (root + 7) % 12]);
+      const triadEnergy = normalized.reduce(
+        (sum, value, index) => sum + (triad.has(index) ? value : 0),
+        0,
+      );
+      const rootEnergy = normalized[root];
+      const thirdEnergy = normalized[(root + third) % 12];
+      const fifthEnergy = normalized[(root + 7) % 12];
+      const balance =
+        Math.min(rootEnergy, thirdEnergy, fifthEnergy) /
+        Math.max(rootEnergy, thirdEnergy, fifthEnergy, 1e-6);
+      candidates.push({
+        chordEstimate: `${names[root]}${suffix}`,
+        score: triadEnergy * 0.82 + balance * 0.18,
+      });
+    }
+  }
+  candidates.sort((left, right) => right.score - left.score);
+  const best = candidates[0];
+  const second = candidates[1];
+  const margin = Math.max(0, best.score - second.score);
+  const confidence = clamp01(
+    (best.score - 0.42) * 1.25 + margin * 2.5,
+  );
+  return {
+    chordEstimate: confidence >= 0.16 ? best.chordEstimate : null,
+    confidence: round(Math.min(0.76, confidence)),
+  };
+}
+
+function buildTonalTimeline(
+  frames: ReturnType<typeof analyzeSpectral>["frames"],
+  duration: number,
+): LocalAnalysisV2["tonal"]["timeline"] {
+  const windowSec = duration <= 30 ? 4 : 8;
+  const minimumHopSec = Math.max(windowSec, duration / MAX_TONAL_WINDOWS);
+  const hopSec = Math.max(windowSec, Math.ceil(minimumHopSec * 10) / 10);
+  const windows: LocalAnalysisV2["tonal"]["timeline"]["windows"] = [];
+  let previousChroma: number[] | null = null;
+
+  for (
+    let startSec = 0;
+    startSec < duration && windows.length < MAX_TONAL_WINDOWS;
+    startSec += hopSec
+  ) {
+    const endSec = Math.min(duration, startSec + windowSec);
+    const selected = frames.filter(
+      (frame) =>
+        frame.startSec < endSec &&
+        frame.endSec > startSec &&
+        frame.rms >= 0.001,
+    );
+    const totalWeight = selected.reduce(
+      (sum, frame) => sum + Math.max(0.001, frame.rms),
+      0,
+    );
+    const chroma = Array.from({ length: 12 }, (_, pitchClass) =>
+      round(
+        selected.reduce(
+          (sum, frame) =>
+            sum +
+            frame.chroma[pitchClass] * Math.max(0.001, frame.rms),
+          0,
+        ) / Math.max(1e-6, totalWeight),
+      ),
+    );
+    const chromaMax = Math.max(...chroma, 1e-12);
+    const normalizedChroma = chroma.map((value) =>
+      round(value / chromaMax),
+    );
+    const key = estimateKey(normalizedChroma);
+    const chord = estimateChord(normalizedChroma);
+    const stability = selected.length
+      ? round(
+          average(
+            selected.map((frame) =>
+              cosineSimilarity(frame.chroma, normalizedChroma),
+            ),
+          ),
+        )
+      : 0;
+    const changeStrength = previousChroma
+      ? round(1 - cosineSimilarity(previousChroma, normalizedChroma))
+      : 0;
+    const coverage = clamp01(
+      selected.length / Math.max(1, windowSec / SPECTRAL_HOP_SEC),
+    );
+    const averageRms = average(selected.map((frame) => frame.rms));
+    const evidenceConfidence = clamp01(
+      coverage * 0.45 +
+        clamp01(averageRms / 0.06) * 0.2 +
+        stability * 0.2 +
+        Math.max(key.confidence, chord.confidence) * 0.15,
+    );
+    const confidence = round(Math.min(0.82, evidenceConfidence));
+    const keyConfidence = round(
+      Math.min(confidence, key.keyEstimate ? key.confidence : 0),
+    );
+    const chordConfidence = round(
+      Math.min(confidence, chord.chordEstimate ? chord.confidence : 0),
+    );
+    windows.push({
+      startSec: round(startSec, 3),
+      endSec: round(endSec, 3),
+      chroma: normalizedChroma,
+      keyEstimate: keyConfidence >= 0.2 ? key.keyEstimate : null,
+      scale: keyConfidence >= 0.2 ? key.scale : null,
+      keyConfidence,
+      chordEstimate:
+        chordConfidence >= 0.18 ? chord.chordEstimate : null,
+      chordConfidence,
+      stability,
+      changeStrength,
+      confidence,
+    });
+    previousChroma = normalizedChroma;
+  }
+
+  return {
+    method: "bounded_local_chroma_v1",
+    confidence: round(average(windows.map((window) => window.confidence))),
+    windows,
+    warnings: [
+      "local_keys_and_chords_are_estimates_not_confirmed_facts",
+      "tonal_windows_are_bounded_and_may_smooth_fast_changes",
+      windows.length ? "" : "tonal_timeline_unavailable",
+    ].filter(Boolean),
   };
 }
 
@@ -984,6 +1225,261 @@ function tempoSegments(beats: number[], duration: number) {
   return segments.slice(0, 24);
 }
 
+type StructuralEstimate = {
+  startSec: number;
+  endSec: number;
+  role: StructuralRole;
+  confidence: number;
+  scores: Record<StructuralRole, number>;
+  energy: number;
+  reason: string;
+};
+
+const STRUCTURAL_ROLES: StructuralRole[] = [
+  "intro",
+  "verse_like",
+  "chorus_like",
+  "breakdown",
+  "build",
+  "drop",
+  "outro",
+  "unknown",
+];
+
+function emptyStructuralScores(): Record<StructuralRole, number> {
+  return Object.fromEntries(
+    STRUCTURAL_ROLES.map((role) => [role, 0]),
+  ) as Record<StructuralRole, number>;
+}
+
+function buildStructuralEstimates(input: {
+  duration: number;
+  phraseGrid: LocalAnalysisV2["phraseGrid"];
+  rmsWindows: LocalAnalysisV2["loudness"]["rmsWindows"];
+  densityWindows: LocalAnalysisV2["onsets"]["densityWindows"];
+  vocalActivity: LocalAnalysisV2["vocalActivity"];
+  silence: Array<{ start?: number; end?: number; duration?: number }>;
+}) {
+  const {
+    duration,
+    phraseGrid,
+    rmsWindows,
+    densityWindows,
+    vocalActivity,
+    silence,
+  } = input;
+  if (duration <= 0) return [] as StructuralEstimate[];
+
+  const phraseBoundaries = phraseGrid.boundaries
+    .filter((_boundary, index) => index % 2 === 0)
+    .map((boundary) => boundary.timeSec)
+    .filter((timeSec) => timeSec > 0 && timeSec < duration);
+  const fallbackSpanSec = Math.max(10, Math.min(24, duration / 8));
+  const fallbackBoundaries = Array.from(
+    { length: Math.max(0, Math.ceil(duration / fallbackSpanSec) - 1) },
+    (_value, index) => Math.min(duration, (index + 1) * fallbackSpanSec),
+  ).filter((timeSec) => timeSec > 0 && timeSec < duration);
+  const boundaries = Array.from(
+    new Set([
+      0,
+      ...(phraseBoundaries.length >= 2
+        ? phraseBoundaries
+        : fallbackBoundaries),
+      duration,
+    ]),
+  ).sort((left, right) => left - right);
+  const maximumRms = Math.max(...rmsWindows.map((window) => window.rms), 1e-6);
+  const maximumDensity = Math.max(
+    ...densityWindows.map((window) => window.density),
+    1,
+  );
+  const estimates: StructuralEstimate[] = [];
+
+  for (
+    let index = 0;
+    index < boundaries.length - 1 && estimates.length < 48;
+    index++
+  ) {
+    const startSec = boundaries[index];
+    const endSec = boundaries[index + 1];
+    if (endSec - startSec < Math.min(6, duration)) continue;
+    const selectedRms = rmsWindows.filter(
+      (window) => window.startSec < endSec && window.endSec > startSec,
+    );
+    const selectedDensity = densityWindows.filter(
+      (window) => window.startSec < endSec && window.endSec > startSec,
+    );
+    const selectedVocal = vocalActivity.windows.filter(
+      (window) => window.startSec < endSec && window.endSec > startSec,
+    );
+    const energy = clamp01(
+      average(selectedRms.map((window) => window.rms)) / maximumRms,
+    );
+    const density = clamp01(
+      average(selectedDensity.map((window) => window.density)) /
+        maximumDensity,
+    );
+    const vocalPresence = clamp01(
+      average(selectedVocal.map((window) => window.presenceProbability)),
+    );
+    const vocalConfidence = clamp01(
+      average(selectedVocal.map((window) => window.confidence)),
+    );
+    const midpoint = (startSec + endSec) / 2;
+    const position = clamp01(midpoint / duration);
+    const localMidpoint = (startSec + endSec) / 2;
+    const firstEnergy = average(
+      selectedRms
+        .filter((window) => window.startSec < localMidpoint)
+        .map((window) => window.rms),
+    );
+    const secondEnergy = average(
+      selectedRms
+        .filter((window) => window.endSec > localMidpoint)
+        .map((window) => window.rms),
+    );
+    const trend = clamp01(
+      0.5 + (secondEnergy - firstEnergy) / Math.max(maximumRms, 1e-6),
+    );
+    const previousEnergy = clamp01(
+      average(
+        rmsWindows
+          .filter(
+            (window) =>
+              window.endSec <= startSec &&
+              window.endSec > Math.max(0, startSec - (endSec - startSec)),
+          )
+          .map((window) => window.rms),
+      ) / maximumRms,
+    );
+    const upwardJump = Math.max(0, energy - previousEnergy);
+    const silenceOverlap = silence.some(
+      (region) =>
+        region.start !== undefined &&
+        region.end !== undefined &&
+        region.start < endSec &&
+        region.end > startSec,
+    )
+      ? 1
+      : 0;
+    const middlePosition = clamp01(1 - Math.abs(position - 0.5) * 2);
+    const scores = emptyStructuralScores();
+    scores.intro = clamp01(
+      clamp01(1 - position / 0.2) * 0.78 + (1 - energy) * 0.12,
+    );
+    scores.outro = clamp01(
+      clamp01((position - 0.8) / 0.2) * 0.78 + (1 - energy) * 0.12,
+    );
+    scores.breakdown = clamp01(
+      (1 - energy) * 0.5 +
+        (1 - density) * 0.18 +
+        silenceOverlap * 0.25 +
+        middlePosition * 0.07,
+    );
+    scores.build = clamp01(
+      Math.max(0, trend - 0.5) * 1.1 +
+        density * 0.2 +
+        (1 - energy) * 0.08 +
+        middlePosition * 0.12,
+    );
+    scores.drop = clamp01(
+      upwardJump * 0.62 + energy * 0.25 + density * 0.13,
+    );
+    scores.chorus_like = clamp01(
+      energy * 0.38 +
+        density * 0.18 +
+        vocalPresence * vocalConfidence * 0.24 +
+        middlePosition * 0.12,
+    );
+    scores.verse_like = clamp01(
+      vocalPresence * vocalConfidence * 0.34 +
+        (1 - Math.abs(energy - 0.52)) * 0.3 +
+        (1 - density) * 0.12 +
+        middlePosition * 0.16,
+    );
+    const coverage = clamp01(
+      selectedRms.length / Math.max(1, (endSec - startSec) / 5),
+    );
+    scores.unknown = clamp01(0.32 + (1 - coverage) * 0.35);
+    const ranked = STRUCTURAL_ROLES.filter((role) => role !== "unknown")
+      .map((role) => ({ role, score: scores[role] }))
+      .sort((left, right) => right.score - left.score);
+    const best = ranked[0];
+    const second = ranked[1];
+    const margin = Math.max(0, best.score - second.score);
+    const evidence = clamp01(
+      coverage * 0.5 +
+        Math.min(1, selectedDensity.length) * 0.16 +
+        Math.min(1, selectedVocal.length) * 0.12 +
+        Math.abs(trend - 0.5) * 0.12 +
+        margin * 0.1,
+    );
+    const confidence = round(
+      Math.min(0.84, best.score * 0.62 + evidence * 0.38),
+    );
+    const role: StructuralRole =
+      confidence >= 0.43 && best.score >= scores.unknown
+        ? best.role
+        : "unknown";
+    estimates.push({
+      startSec: round(startSec, 3),
+      endSec: round(endSec, 3),
+      role,
+      confidence: role === "unknown" ? round(Math.min(0.5, evidence)) : confidence,
+      scores: Object.fromEntries(
+        STRUCTURAL_ROLES.map((name) => [name, round(scores[name])]),
+      ) as Record<StructuralRole, number>,
+      energy: round(energy * 100),
+      reason:
+        `Local structural estimate from position ${round(position)}, energy ${round(energy)}, ` +
+        `density ${round(density)}, vocal estimate ${round(vocalPresence)} at confidence ${round(vocalConfidence)}, ` +
+        `and energy trend ${round(trend)}.`,
+    });
+  }
+  return estimates;
+}
+
+function summarizeTonalSpan(
+  timeline: LocalAnalysisV2["tonal"]["timeline"],
+  startSec: number,
+  endSec: number,
+) {
+  const overlapping = timeline.windows
+    .filter(
+      (window) => window.startSec < endSec && window.endSec > startSec,
+    )
+    .sort(
+      (left, right) =>
+        right.confidence * right.stability -
+        left.confidence * left.stability,
+    );
+  const strongest = overlapping[0];
+  if (!strongest) {
+    return {
+      localKeyEstimate: null,
+      localScale: null,
+      localKeyConfidence: 0,
+      localChordEstimate: null,
+      localChordConfidence: 0,
+      harmonicStability: 0,
+      harmonicChangeStrength: 0,
+    } as const;
+  }
+  return {
+    localKeyEstimate: strongest.keyEstimate,
+    localScale: strongest.scale,
+    localKeyConfidence: strongest.keyConfidence,
+    localChordEstimate: strongest.chordEstimate,
+    localChordConfidence: strongest.chordConfidence,
+    harmonicStability: round(
+      average(overlapping.map((window) => window.stability)),
+    ),
+    harmonicChangeStrength: round(
+      Math.max(...overlapping.map((window) => window.changeStrength), 0),
+    ),
+  };
+}
+
 function buildSegments(input: {
   duration: number;
   energySections: Array<{ start: number; end: number; energy: number }>;
@@ -991,6 +1487,8 @@ function buildSegments(input: {
   beats: number[];
   phraseGrid: LocalAnalysisV2["phraseGrid"];
   vocalActivity: LocalAnalysisV2["vocalActivity"];
+  tonalTimeline: LocalAnalysisV2["tonal"]["timeline"];
+  rmsWindows: LocalAnalysisV2["loudness"]["rmsWindows"];
   densityWindows: Array<{
     startSec: number;
     endSec: number;
@@ -1006,6 +1504,8 @@ function buildSegments(input: {
     beats,
     phraseGrid,
     vocalActivity,
+    tonalTimeline,
+    rmsWindows,
     densityWindows,
     spectralBrightness,
   } = input;
@@ -1018,6 +1518,7 @@ function buildSegments(input: {
     reason: string,
     energy: number,
     warnings: string[] = [],
+    structural?: StructuralEstimate,
   ) => {
     const startBeat = nearestBeat(startSec, beats);
     const endBeat = nearestBeat(endSec, beats);
@@ -1078,6 +1579,34 @@ function buildSegments(input: {
         ? (["instrumental_transition_candidate"] as const)
         : []),
     ];
+    const structuralScores =
+      structural?.scores ?? emptyStructuralScores();
+    const inferredRole: StructuralRole = structural?.role ??
+      (labels.includes("intro_candidate")
+        ? "intro"
+        : labels.includes("clean_exit_candidate")
+          ? "outro"
+          : labels.includes("chorus_like_candidate")
+            ? "chorus_like"
+            : labels.includes("breakdown_or_reset_candidate")
+              ? "breakdown"
+              : labels.includes("pre_finale_build_candidate")
+                ? "build"
+                : labels.includes("drop_candidate")
+                  ? "drop"
+                  : labels.includes("verse_like_candidate")
+                    ? "verse_like"
+                    : "unknown");
+    if (!structural) {
+      structuralScores[inferredRole] = round(confidence);
+      structuralScores.unknown =
+        inferredRole === "unknown" ? round(confidence) : 0;
+    }
+    const tonalSummary = summarizeTonalSpan(
+      tonalTimeline,
+      startSec,
+      endSec,
+    );
     segments.push({
       // Rounding to tenths can otherwise move a boundary just beyond the
       // probed duration (for example 227.45 -> 227.5).
@@ -1099,6 +1628,12 @@ function buildSegments(input: {
       vocalPresenceProbability,
       vocalConfidence,
       vocalState,
+      structuralRole: inferredRole,
+      structuralRoleConfidence: round(
+        structural?.confidence ?? confidence,
+      ),
+      structuralRoleScores: structuralScores,
+      ...tonalSummary,
       energy,
       spectralBrightness,
       onsetDensity: round(density || 0),
@@ -1150,6 +1685,52 @@ function buildSegments(input: {
     );
   }
 
+  const structuralEstimates = buildStructuralEstimates({
+    duration,
+    phraseGrid,
+    rmsWindows,
+    densityWindows,
+    vocalActivity,
+    silence,
+  });
+  const selectedStructural = STRUCTURAL_ROLES.filter(
+    (role) => !["intro", "outro", "unknown"].includes(role),
+  ).flatMap((role) =>
+    structuralEstimates
+      .filter((estimate) => estimate.role === role)
+      .sort((left, right) => right.confidence - left.confidence)
+      .slice(0, 2),
+  );
+  for (const estimate of selectedStructural) {
+    const labels: LocalAnalysisV2["segments"][number]["labels"] =
+      estimate.role === "verse_like"
+        ? ["verse_like_candidate"]
+        : estimate.role === "chorus_like"
+          ? ["chorus_like_candidate"]
+          : estimate.role === "breakdown"
+            ? ["breakdown_or_reset_candidate"]
+            : estimate.role === "build"
+              ? ["pre_finale_build_candidate"]
+              : estimate.role === "drop"
+                ? ["drop_candidate"]
+                : ["structural_unknown_candidate"];
+    addSegment(
+      estimate.startSec,
+      estimate.endSec,
+      labels,
+      estimate.confidence,
+      estimate.reason,
+      estimate.energy,
+      [
+        "structural_role_is_confidence_rated_local_estimate",
+        estimate.role === "unknown"
+          ? "structural_role_confidence_low"
+          : "",
+      ].filter(Boolean),
+      estimate,
+    );
+  }
+
   for (const silenceRegion of silence) {
     if (
       silenceRegion.start === undefined ||
@@ -1168,10 +1749,44 @@ function buildSegments(input: {
     );
   }
 
-  return segments
-    .filter((segment) => segment.endSec > segment.startSec)
-    .sort((a, b) => a.startSec - b.startSec)
-    .slice(0, 18);
+  const valid = segments.filter(
+    (segment) => segment.endSec > segment.startSec,
+  );
+  if (valid.length <= 24) {
+    return valid.sort((left, right) => left.startSec - right.startSec);
+  }
+  const retained = new Set<LocalAnalysisV2["segments"][number]>();
+  const retainBest = (
+    predicate: (segment: LocalAnalysisV2["segments"][number]) => boolean,
+  ) => {
+    const best = valid
+      .filter(predicate)
+      .sort(
+        (left, right) =>
+          right.structuralRoleConfidence -
+            left.structuralRoleConfidence ||
+          right.confidence - left.confidence,
+      )[0];
+    if (best) retained.add(best);
+  };
+  retainBest((segment) => segment.labels.includes("intro_candidate"));
+  retainBest((segment) => segment.labels.includes("clean_exit_candidate"));
+  for (const role of STRUCTURAL_ROLES.filter(
+    (item) => item !== "unknown",
+  )) {
+    retainBest((segment) => segment.structuralRole === role);
+  }
+  for (const segment of [...valid].sort(
+    (left, right) =>
+      right.confidence - left.confidence ||
+      right.structuralRoleConfidence - left.structuralRoleConfidence,
+  )) {
+    if (retained.size >= 24) break;
+    retained.add(segment);
+  }
+  return [...retained].sort(
+    (left, right) => left.startSec - right.startSec,
+  );
 }
 
 function tryEssentia(raw: Float32Array) {
@@ -1213,6 +1828,8 @@ function buildAnalysisText(
     `Inferred phrase grid: ${v2.phraseGrid.boundaries.length} four-bar boundaries (confidence ${Math.round(v2.phraseGrid.confidence * 100)}%; bar phase is estimated)`,
     `Vocal-presence estimate: ${v2.vocalActivity.windows.length} local windows (confidence ${Math.round(v2.vocalActivity.confidence * 100)}%; not source separation)`,
     `Estimated key: ${v2.tonal.keyEstimate ?? "unknown"} (confidence ${Math.round(v2.tonal.confidence * 100)}%; estimate only)`,
+    `Time-varying harmony: ${v2.tonal.timeline.windows.length} bounded local windows (confidence ${Math.round(v2.tonal.timeline.confidence * 100)}%; local keys and chords are estimates)`,
+    `Structural map: ${v2.segments.length} candidate regions; roles are confidence-rated local estimates and may be unknown.`,
     `Spectral: centroid ${Math.round(v2.spectral.centroidHz.average)} Hz, rolloff ${Math.round(v2.spectral.rolloffHz.average)} Hz, brightness ${Math.round(v2.spectral.brightness.average * 100)}%, flux ${Math.round(v2.spectral.flux.average * 100)}%`,
     `Onsets: ${v2.onsets.times.length} detected, ${v2.onsets.strongTimes.length} strong, density ${v2.onsets.densityPerMinute}/min`,
     `Beat-snapped candidate sections: ${
@@ -1332,6 +1949,7 @@ export async function analyzeLocalAudioFile(input: {
   );
   const vocalActivity = buildVocalActivity(spectral.frames, duration);
   const key = estimateKey(spectral.chroma);
+  const tonalTimeline = buildTonalTimeline(spectral.frames, duration);
   const essentia = tryEssentia(raw);
   const keyEstimate = key.keyEstimate;
   const tonalWarnings = [
@@ -1349,6 +1967,8 @@ export async function analyzeLocalAudioFile(input: {
     beats: tempo.beats,
     phraseGrid,
     vocalActivity,
+    tonalTimeline,
+    rmsWindows: rms.windows,
     densityWindows,
     spectralBrightness: spectral.brightness,
   });
@@ -1422,6 +2042,7 @@ export async function analyzeLocalAudioFile(input: {
       scale: key.scale,
       confidence: key.confidence,
       source: "internal_chroma",
+      timeline: tonalTimeline,
       warnings: tonalWarnings,
     },
     loudness: {

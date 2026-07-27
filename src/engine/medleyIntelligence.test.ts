@@ -97,7 +97,18 @@ function awareTrack(
   trackId: string,
   vocalPresenceProbability: number,
   vocalConfidence: number,
+  tonal: {
+    globalKeyEstimate?: string;
+    localKeyEstimate?: string;
+    localScale?: "major" | "minor";
+    localChordEstimate?: string;
+  } = {},
 ) {
+  const globalKeyEstimate = tonal.globalKeyEstimate ?? "C major";
+  const localKeyEstimate = tonal.localKeyEstimate ?? globalKeyEstimate;
+  const localScale =
+    tonal.localScale ??
+    (localKeyEstimate.endsWith(" minor") ? "minor" : "major");
   return buildTrackIntelligence({
     trackId,
     filename: `${trackId}.wav`,
@@ -121,9 +132,9 @@ function awareTrack(
           phraseBars: 4,
           confidence: 0.7,
           boundaries: [
-            { timeSec: 0, barIndex: 0, phraseIndex: 0, confidence: 0.7 },
-            { timeSec: 8, barIndex: 4, phraseIndex: 1, confidence: 0.7 },
-            { timeSec: 16, barIndex: 8, phraseIndex: 2, confidence: 0.7 },
+            { timeSec: 0, barIndex: 0, phraseIndex: 0, hierarchyBars: 16, confidence: 0.7 },
+            { timeSec: 8, barIndex: 4, phraseIndex: 1, hierarchyBars: 4, confidence: 0.7 },
+            { timeSec: 16, barIndex: 8, phraseIndex: 2, hierarchyBars: 8, confidence: 0.7 },
           ],
           warnings: ["phrase_phase_is_inferred"],
         },
@@ -145,6 +156,36 @@ function awareTrack(
             },
           ],
           warnings: ["vocal_presence_is_local_estimate_not_source_separation"],
+        },
+        tonal: {
+          keyEstimate: globalKeyEstimate,
+          scale: globalKeyEstimate.endsWith(" minor") ? "minor" : "major",
+          confidence: 0.72,
+          timeline: {
+            method: "bounded_local_chroma_v1",
+            confidence: 0.76,
+            windows: [
+              {
+                startSec: 0,
+                endSec: 90,
+                chroma: Array.from({ length: 12 }, (_value, index) =>
+                  index === 0 ? 1 : 0.1,
+                ),
+                keyEstimate: localKeyEstimate,
+                scale: localScale,
+                keyConfidence: 0.74,
+                chordEstimate: tonal.localChordEstimate ?? "C",
+                chordConfidence: 0.68,
+                stability: 0.82,
+                changeStrength: 0.08,
+                confidence: 0.76,
+              },
+            ],
+            warnings: [
+              "local_keys_and_chords_are_estimates_not_confirmed_facts",
+            ],
+          },
+          warnings: ["key_is_local_chroma_estimate_not_confirmed_fact"],
         },
         segments: [
           {
@@ -170,6 +211,15 @@ function awareTrack(
                 : vocalPresenceProbability >= 0.62
                   ? "likely_vocal"
                   : "likely_instrumental",
+            structuralRole: "chorus_like",
+            structuralRoleConfidence: 0.78,
+            localKeyEstimate,
+            localScale,
+            localKeyConfidence: 0.74,
+            localChordEstimate: tonal.localChordEstimate ?? "C",
+            localChordConfidence: 0.68,
+            harmonicStability: 0.82,
+            harmonicChangeStrength: 0.08,
             energy: 75,
             spectralBrightness: 0.5,
             onsetDensity: 0.5,
@@ -210,6 +260,53 @@ assert.ok(
     vocalToInstrumental.scores.vocalCollisionRisk!,
 );
 assert.ok(vocalCollision.score < vocalToInstrumental.score);
+
+const localGExitTrack = awareTrack("local-g-exit", 0.1, 0.75, {
+  globalKeyEstimate: "C major",
+  localKeyEstimate: "G major",
+  localScale: "major",
+  localChordEstimate: "G",
+});
+const localGEntryTrack = awareTrack("local-g-entry", 0.1, 0.75, {
+  globalKeyEstimate: "C major",
+  localKeyEstimate: "G major",
+  localScale: "major",
+  localChordEstimate: "G",
+});
+const localSharpEntryTrack = awareTrack("local-sharp-entry", 0.1, 0.75, {
+  globalKeyEstimate: "C major",
+  localKeyEstimate: "C# major",
+  localScale: "major",
+  localChordEstimate: "C#",
+});
+const localExitSection = localGExitTrack.sections.find((section) =>
+  section.labels.includes("chorus_like_section"),
+)!;
+const localGEntrySection = localGEntryTrack.sections.find((section) =>
+  section.labels.includes("chorus_like_section"),
+)!;
+const localSharpEntrySection = localSharpEntryTrack.sections.find((section) =>
+  section.labels.includes("chorus_like_section"),
+)!;
+assert.equal(localExitSection.exitTonal?.keyEstimate, "G major");
+assert.equal(localGEntrySection.entryTonal?.keyEstimate, "G major");
+const localHarmonicMatch = evaluateSectionPair(
+  localGExitTrack,
+  localGEntryTrack,
+  localExitSection.sectionId,
+  localGEntrySection.sectionId,
+)!;
+const localHarmonicClash = evaluateSectionPair(
+  localGExitTrack,
+  localSharpEntryTrack,
+  localExitSection.sectionId,
+  localSharpEntrySection.sectionId,
+)!;
+assert.ok(
+  localHarmonicMatch.scores.harmonicCompatibility! >
+    localHarmonicClash.scores.harmonicCompatibility!,
+  "section-local harmony must outrank identical whole-track keys that clash at the selected handoff",
+);
 
 const design = buildMedleyDesignPayload({
   tracks: [trackA, trackB, trackC],

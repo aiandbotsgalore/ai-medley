@@ -24,6 +24,26 @@
   `HPCP`, `Key`, `KeyExtractor`, and `TonalExtractor`, so bounded local
   time-varying tonal analysis is feasible without adding a cloud dependency.
 
+## 2026-07-26 — Phase 2 time-varying harmony and structure
+
+- Analyzer version `local-analysis-v2.3.0` adds at most 240 deterministic
+  local chroma windows with estimated key, chord, stability, change strength,
+  and explicit confidence. The persisted warning states that local keys and
+  chords are estimates.
+- The analyzer recognizes deliberate tonal change in a synthetic C-major to
+  F-sharp-major fixture and retains more than one confident local label.
+- Section entry and exit snapshots use the nearest confident local tonal
+  window. Pair scoring compares the outgoing exit to the incoming entry and
+  falls back to the whole-track key only for missing/legacy local evidence.
+- Structural candidates now rate intro, verse-like, chorus-like, breakdown,
+  build, drop, outro, and unknown from bounded local evidence. Candidate
+  pruning preserves the best intro, outro, and each recognized role.
+- Four-bar phrase boundaries now identify whether they also land on an 8- or
+  16-bar hierarchy and receive a bounded ranking bonus.
+- Current-analysis validation rejects unbounded/invalid tonal windows and
+  invalid structural-role evidence. Old analyzer output remains readable but
+  is not reused as current analysis.
+
 ## 2026-07-26 — Medley intelligence upgrade
 
 - The current analyzer already exposes tempo, beat/downbeat confidence, a

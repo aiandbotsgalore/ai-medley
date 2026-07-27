@@ -674,6 +674,19 @@
   `npm run test:production-start` (owned temporary port 33866). Existing
   `module.register()` deprecation and Vite chunk-size warnings were
   non-blocking; no test or build failed.
+- Phase 2 failing-first assertions now require a bounded tonal timeline,
+  confidence-rated structural roles, section-local tonal evidence, and new
+  medley facts. A direct focused invocation reproduced the known Essentia WASM
+  loader problem; it will not be repeated. TypeScript and repository `npm test`
+  are the Phase 2 gates.
+- Phase 2 complete: analyzer `local-analysis-v2.3.0`, bounded tonal windows,
+  section-local entry/exit key and chord snapshots, confidence-rated structural
+  roles, 4/8/16-bar hierarchy weighting, role-diverse candidate retention, and
+  exact local-harmony transition scoring are implemented.
+- Phase 2 verification passed `npm run lint`, `git diff --check`, and the full
+  `npm test` suite twice, including synthetic modulation, legacy fallbacks,
+  request-size audit, and release-route contract. Largest provider request
+  remains 14,361 bytes / 4,779 estimated tokens.
 - Created the active staged plan and began Phase 0 contract tracing.
 - Located the analyzer, persistence contract, design scoring, AI Best Mix
   curation, and route/operator contracts.

@@ -67,6 +67,10 @@ and a v3 checkpoint is preserved rather than resumed as v4.
 - Provider: OpenRouter through the local server.
 - Local audio analysis.
 - Local phrase-grid inference and confidence-gated vocal-presence estimation.
+- Bounded local harmonic timelines with estimated key/chord/stability evidence
+  at each candidate section's entry and exit.
+- Confidence-rated intro, verse-like, chorus-like, breakdown, build, drop,
+  outro, and unknown structural roles.
 - Style: smooth transitions.
 - Target: 10 minutes; crossfade: 5 seconds.
 - Manual capability: `contained`.
@@ -122,7 +126,8 @@ tracks are excluded, while each pooled track may be marked Must include,
 Prefer, or Optional. Minimum and maximum subset sizes are explicit controls.
 
 Local analysis builds bounded, connected subset/order options using measured
-tempo, phrase alignment, confidence-gated vocal collision risk, key confidence,
+tempo, 4/8/16-bar phrase hierarchy, confidence-gated vocal collision risk,
+section-local harmonic confidence/stability, structural-role estimates,
 energy, transition compatibility, and risk. OpenRouter
 must choose exactly one of those complete options through the required
 `select_ai_best_mix` tool (or the existing strict JSON-Schema recovery path);

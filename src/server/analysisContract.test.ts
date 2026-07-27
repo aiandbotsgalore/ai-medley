@@ -29,7 +29,19 @@ try {
       cacheKey: buildLocalAnalysisCacheKey(fileHash),
       advancedAnalysisAvailable: true,
       fallbackUsed: false,
-      segments: [{ startSec: 0, endSec: 10 }],
+      tonal: {
+        timeline: {
+          windows: [],
+        },
+      },
+      segments: [
+        {
+          startSec: 0,
+          endSec: 10,
+          structuralRole: "unknown",
+          structuralRoleConfidence: 0.2,
+        },
+      ],
     },
   };
   assertValidLocalAnalysis(valid, fileHash);

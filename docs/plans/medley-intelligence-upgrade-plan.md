@@ -1,6 +1,7 @@
 # Medley Intelligence Upgrade Plan
 
-Status: active
+Status: active — phrase/vocal and harmonic/structural stages complete;
+transition audition is next
 
 ## Goal
 
@@ -36,10 +37,13 @@ The implementation remains local-first:
 
 ### Phase 2 — Harmonic and structural awareness
 
-- Add time-varying tonal stability/key regions.
-- Improve local labels for intro, verse-like, chorus-like, breakdown, build,
-  drop, and outro regions.
-- Prefer harmonically stable overlap windows and musically intentional roles.
+- [x] Add bounded time-varying key/chord/stability regions with explicit
+  confidence and unknown behavior.
+- [x] Improve local labels for intro, verse-like, chorus-like, breakdown,
+  build, drop, outro, and unknown regions.
+- [x] Prefer the selected exit/entry sections' local harmony, with a safe
+  whole-track fallback for legacy analyses.
+- [x] Preserve role diversity and 4/8/16-bar hierarchy under candidate limits.
 
 ### Phase 3 — Transition audition
 
@@ -72,4 +76,3 @@ The implementation remains local-first:
 - No silent local fallback after OpenRouter arrangement failure.
 - No model-authored timestamps, commands, or unregistered sections.
 - No automatic final promotion.
-

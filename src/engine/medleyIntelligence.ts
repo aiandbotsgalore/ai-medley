@@ -10,6 +10,8 @@ export type MedleyFactName =
   | "phrase_grid"
   | "vocal_presence_estimate"
   | "key_estimate"
+  | "tonal_timeline"
+  | "structural_role_estimate"
   | "spectral_centroid"
   | "spectral_rolloff"
   | "spectral_flux"
@@ -27,6 +29,10 @@ export type SectionLabel =
   | "stable_groove_section"
   | "dynamic_lift_section"
   | "breakdown_section"
+  | "verse_like_section"
+  | "chorus_like_section"
+  | "build_section"
+  | "drop_section"
   | "likely_hook_candidate"
   | "finale_candidate"
   | "transition_safe_zone"
@@ -48,6 +54,17 @@ export interface LocalFact {
   warnings: string[];
 }
 
+export interface LocalTonalSnapshot {
+  keyEstimate: string | null;
+  scale: "major" | "minor" | null;
+  keyConfidence: number;
+  chordEstimate: string | null;
+  chordConfidence: number;
+  stability: number;
+  changeStrength: number;
+  source: "local_timeline" | "track_fallback" | "unavailable";
+}
+
 export interface SectionCandidate {
   sectionId: string;
   trackId: string;
@@ -58,6 +75,18 @@ export interface SectionCandidate {
   confidence: number;
   factsUsed: MedleyFactName[];
   warnings: string[];
+  structuralRole?:
+    | "intro"
+    | "verse_like"
+    | "chorus_like"
+    | "breakdown"
+    | "build"
+    | "drop"
+    | "outro"
+    | "unknown";
+  structuralRoleConfidence?: number;
+  entryTonal?: LocalTonalSnapshot;
+  exitTonal?: LocalTonalSnapshot;
 }
 
 export interface HeuristicGuess {
@@ -279,6 +308,7 @@ export interface BasicLocalAnalysis {
         timeSec: number;
         barIndex?: number;
         phraseIndex?: number;
+        hierarchyBars?: 4 | 8 | 16;
         confidence?: number;
       }>;
       warnings?: string[];
@@ -313,6 +343,24 @@ export interface BasicLocalAnalysis {
       keyEstimate?: string | null;
       scale?: "major" | "minor" | null;
       confidence?: number;
+      timeline?: {
+        method?: string;
+        confidence?: number;
+        windows?: Array<{
+          startSec: number;
+          endSec: number;
+          chroma?: number[];
+          keyEstimate: string | null;
+          scale: "major" | "minor" | null;
+          keyConfidence: number;
+          chordEstimate: string | null;
+          chordConfidence: number;
+          stability: number;
+          changeStrength: number;
+          confidence: number;
+        }>;
+        warnings?: string[];
+      };
       warnings?: string[];
     };
     segments?: Array<{
@@ -329,6 +377,23 @@ export interface BasicLocalAnalysis {
       vocalPresenceProbability?: number;
       vocalConfidence?: number;
       vocalState?: "likely_vocal" | "likely_instrumental" | "unknown";
+      structuralRole?:
+        | "intro"
+        | "verse_like"
+        | "chorus_like"
+        | "breakdown"
+        | "build"
+        | "drop"
+        | "outro"
+        | "unknown";
+      structuralRoleConfidence?: number;
+      localKeyEstimate?: string | null;
+      localScale?: "major" | "minor" | null;
+      localKeyConfidence?: number;
+      localChordEstimate?: string | null;
+      localChordConfidence?: number;
+      harmonicStability?: number;
+      harmonicChangeStrength?: number;
       energy: number;
       spectralBrightness: number;
       onsetDensity: number;
@@ -415,7 +480,10 @@ function parseKeyEstimate(value?: string | null) {
   };
 }
 
-function scoreHarmonicCompatibility(a?: TrackProfile, b?: TrackProfile) {
+function scoreHarmonicCompatibility(
+  a?: Pick<TrackProfile, "keyEstimate" | "keyConfidence">,
+  b?: Pick<TrackProfile, "keyEstimate" | "keyConfidence">,
+) {
   const first = parseKeyEstimate(a?.keyEstimate);
   const second = parseKeyEstimate(b?.keyEstimate);
   const confidence = Math.min(a?.keyConfidence ?? 0, b?.keyConfidence ?? 0);
@@ -449,6 +517,95 @@ function scoreHarmonicCompatibility(a?: TrackProfile, b?: TrackProfile) {
     score,
     confidence,
     warning: score < 0.5 ? "estimated_keys_may_clash" : "",
+  };
+}
+
+function parseChordEstimate(value?: string | null) {
+  if (!value) return null;
+  const match = value.match(/^([A-G](?:#|b)?)(m?)$/);
+  if (!match) return null;
+  const parsedKey = parseKeyEstimate(
+    `${match[1]} ${match[2] ? "minor" : "major"}`,
+  );
+  return parsedKey
+    ? { root: parsedKey.root, scale: parsedKey.scale }
+    : null;
+}
+
+function scoreSectionHarmonicCompatibility(
+  fromSection: SectionCandidate,
+  toSection: SectionCandidate,
+  fromTrack: TrackProfile,
+  toTrack: TrackProfile,
+) {
+  const fromTonal = fromSection.exitTonal;
+  const toTonal = toSection.entryTonal;
+  const hasLocalKeys =
+    fromTonal?.source === "local_timeline" &&
+    toTonal?.source === "local_timeline" &&
+    fromTonal.keyConfidence >= 0.2 &&
+    toTonal.keyConfidence >= 0.2;
+  const keyScore = scoreHarmonicCompatibility(
+    hasLocalKeys
+      ? {
+          keyEstimate: fromTonal.keyEstimate,
+          keyConfidence: fromTonal.keyConfidence,
+        }
+      : fromTrack,
+    hasLocalKeys
+      ? {
+          keyEstimate: toTonal.keyEstimate,
+          keyConfidence: toTonal.keyConfidence,
+        }
+      : toTrack,
+  );
+  const fromChord = parseChordEstimate(fromTonal?.chordEstimate);
+  const toChord = parseChordEstimate(toTonal?.chordEstimate);
+  const chordConfidence = Math.min(
+    fromTonal?.chordConfidence ?? 0,
+    toTonal?.chordConfidence ?? 0,
+  );
+  if (!fromChord || !toChord || chordConfidence < 0.18) {
+    return {
+      ...keyScore,
+      source: hasLocalKeys ? "section_local_key" : "track_key_fallback",
+    };
+  }
+  const semitone = Math.min(
+    Math.abs(fromChord.root - toChord.root),
+    12 - Math.abs(fromChord.root - toChord.root),
+  );
+  const chordScore =
+    semitone === 0 && fromChord.scale === toChord.scale
+      ? 0.96
+      : semitone === 0
+        ? 0.82
+        : semitone === 5 || semitone === 7
+          ? 0.76
+          : fromChord.scale !== toChord.scale && semitone === 3
+            ? 0.8
+            : semitone <= 2
+              ? 0.62
+              : 0.34;
+  const localStability = Math.min(
+    fromTonal?.stability ?? 0,
+    toTonal?.stability ?? 0,
+  );
+  const chordWeight = Math.min(0.45, chordConfidence * localStability * 0.55);
+  const score = clamp01(
+    keyScore.score * (1 - chordWeight) + chordScore * chordWeight,
+  );
+  return {
+    score,
+    confidence: clamp01(
+      keyScore.confidence * (1 - chordWeight) +
+        chordConfidence * chordWeight,
+    ),
+    warning:
+      score < 0.5
+        ? "section_local_harmony_may_clash"
+        : keyScore.warning,
+    source: "section_local_key_and_chord",
   };
 }
 
@@ -505,8 +662,22 @@ function sectionPhraseSummary(
       Math.abs(boundary.timeSec - section.endSec),
     ]),
   );
+  const nearestHierarchy = boundaries
+    .map((boundary) => ({
+      distance: Math.min(
+        Math.abs(boundary.timeSec - section.startSec),
+        Math.abs(boundary.timeSec - section.endSec),
+      ),
+      hierarchyBars: boundary.hierarchyBars ?? 4,
+    }))
+    .sort((left, right) => left.distance - right.distance)[0]
+    ?.hierarchyBars ?? 4;
+  const hierarchyBonus =
+    nearestHierarchy === 16 ? 0.12 : nearestHierarchy === 8 ? 0.06 : 0;
   return {
-    alignment: clamp01((1 - distance / 1.5) * confidence + 0.2),
+    alignment: clamp01(
+      (1 - distance / 1.5) * confidence + 0.2 + hierarchyBonus,
+    ),
     confidence,
   };
 }
@@ -535,6 +706,81 @@ function sectionVocalSummary(
         ? "likely_vocal"
         : "likely_instrumental";
   return { presence, confidence, state };
+}
+
+function structuralRoleFromLabels(
+  labels: SectionLabel[],
+): NonNullable<SectionCandidate["structuralRole"]> {
+  if (labels.includes("intro_candidate")) return "intro";
+  if (labels.includes("outro_candidate")) return "outro";
+  if (labels.includes("drop_section")) return "drop";
+  if (labels.includes("build_section")) return "build";
+  if (labels.includes("breakdown_section")) return "breakdown";
+  if (labels.includes("chorus_like_section")) return "chorus_like";
+  if (labels.includes("verse_like_section")) return "verse_like";
+  return "unknown";
+}
+
+function tonalSnapshotAt(
+  v2: BasicLocalAnalysis["localAnalysisV2"],
+  timeSec: number,
+  profile: Pick<TrackProfile, "keyEstimate" | "keyConfidence">,
+): LocalTonalSnapshot {
+  const windows = v2?.tonal?.timeline?.windows || [];
+  const ranked = windows
+    .map((window) => {
+      const distance =
+        timeSec < window.startSec
+          ? window.startSec - timeSec
+          : timeSec > window.endSec
+            ? timeSec - window.endSec
+            : 0;
+      return {
+        window,
+        distance,
+        value:
+          window.confidence * 0.55 +
+          window.stability * 0.3 -
+          Math.min(1, distance / 12) * 0.15,
+      };
+    })
+    .filter((item) => item.distance <= 12)
+    .sort((left, right) => right.value - left.value);
+  const local = ranked[0]?.window;
+  if (local && local.confidence >= 0.18) {
+    return {
+      keyEstimate: local.keyEstimate,
+      scale: local.scale,
+      keyConfidence: round(clamp01(local.keyConfidence)),
+      chordEstimate: local.chordEstimate,
+      chordConfidence: round(clamp01(local.chordConfidence)),
+      stability: round(clamp01(local.stability)),
+      changeStrength: round(clamp01(local.changeStrength)),
+      source: "local_timeline",
+    };
+  }
+  if (profile.keyEstimate && (profile.keyConfidence ?? 0) > 0) {
+    return {
+      keyEstimate: profile.keyEstimate,
+      scale: parseKeyEstimate(profile.keyEstimate)?.scale ?? null,
+      keyConfidence: round(clamp01(profile.keyConfidence ?? 0)),
+      chordEstimate: null,
+      chordConfidence: 0,
+      stability: round(clamp01(profile.keyConfidence ?? 0)),
+      changeStrength: 0,
+      source: "track_fallback",
+    };
+  }
+  return {
+    keyEstimate: null,
+    scale: null,
+    keyConfidence: 0,
+    chordEstimate: null,
+    chordConfidence: 0,
+    stability: 0,
+    changeStrength: 0,
+    source: "unavailable",
+  };
 }
 
 function makeSection(
@@ -831,6 +1077,40 @@ export function buildTrackIntelligence(input: {
     },
     {
       kind: "local_fact",
+      name: "tonal_timeline",
+      trackId,
+      value: v2?.tonal?.timeline?.windows?.length ?? null,
+      confidence: v2?.tonal?.timeline?.confidence ?? 0,
+      source: "local_audio_analysis",
+      warnings: v2?.tonal?.timeline?.warnings || [
+        "time_varying_harmony_unavailable",
+      ],
+    },
+    {
+      kind: "local_fact",
+      name: "structural_role_estimate",
+      trackId,
+      value: v2?.segments?.filter(
+        (segment) =>
+          segment.structuralRole &&
+          segment.structuralRole !== "unknown",
+      ).length ?? null,
+      confidence: v2?.segments?.length
+        ? round(
+            average(
+              v2.segments.map(
+                (segment) => segment.structuralRoleConfidence ?? 0,
+              ),
+            ),
+          )
+        : 0,
+      source: "local_audio_analysis",
+      warnings: [
+        "structural_roles_are_confidence_rated_local_estimates",
+      ],
+    },
+    {
+      kind: "local_fact",
       name: "brightness_proxy",
       trackId,
       value: round(brightnessProxy),
@@ -921,7 +1201,13 @@ export function buildTrackIntelligence(input: {
     if (segment.labels.includes("clean_exit_candidate"))
       labels.push("outro_candidate", "transition_safe_zone");
     if (segment.labels.includes("chorus_like_candidate"))
-      labels.push("likely_hook_candidate", "high_energy_section");
+      labels.push(
+        "likely_hook_candidate",
+        "high_energy_section",
+        "chorus_like_section",
+      );
+    if (segment.labels.includes("verse_like_candidate"))
+      labels.push("verse_like_section", "stable_groove_section");
     if (segment.labels.includes("first_strong_entrance"))
       labels.push("dynamic_lift_section");
     if (segment.labels.includes("breakdown_or_reset_candidate"))
@@ -931,7 +1217,13 @@ export function buildTrackIntelligence(input: {
         "transition_safe_zone",
       );
     if (segment.labels.includes("pre_finale_build_candidate"))
-      labels.push("dynamic_lift_section");
+      labels.push("dynamic_lift_section", "build_section");
+    if (segment.labels.includes("drop_candidate"))
+      labels.push(
+        "drop_section",
+        "dynamic_lift_section",
+        "high_energy_section",
+      );
     if (segment.labels.includes("finale_candidate"))
       labels.push("finale_candidate", "high_energy_section");
     if (segment.beatAligned) labels.push("beat_aligned_candidate");
@@ -959,6 +1251,8 @@ export function buildTrackIntelligence(input: {
           "beat_grid",
           "phrase_grid",
           "vocal_presence_estimate",
+          "tonal_timeline",
+          "structural_role_estimate",
           "onset_density",
           "spectral_centroid",
           "spectral_flux",
@@ -1035,7 +1329,38 @@ export function buildTrackIntelligence(input: {
     );
   }
 
-  const sections = dedupeAndMergeSections(rawSections, minUsefulSec);
+  const sections = dedupeAndMergeSections(rawSections, minUsefulSec).map(
+    (section) => {
+      const matchingSegments = (v2?.segments || []).filter(
+        (segment) =>
+          segment.startSec < section.endSec &&
+          segment.endSec > section.startSec,
+      );
+      const roleEvidence = matchingSegments
+        .filter((segment) => segment.structuralRole)
+        .sort(
+          (left, right) =>
+            (right.structuralRoleConfidence ?? 0) -
+            (left.structuralRoleConfidence ?? 0),
+        )[0];
+      const structuralRole =
+        roleEvidence?.structuralRole ??
+        structuralRoleFromLabels(section.labels);
+      const structuralRoleConfidence = round(
+        clamp01(
+          roleEvidence?.structuralRoleConfidence ??
+            (structuralRole === "unknown" ? 0.25 : section.confidence),
+        ),
+      );
+      return {
+        ...section,
+        structuralRole,
+        structuralRoleConfidence,
+        entryTonal: tonalSnapshotAt(v2, section.startSec, profile),
+        exitTonal: tonalSnapshotAt(v2, section.endSec, profile),
+      };
+    },
+  );
 
   const sectionScores = sections.map((section) => {
     const e = sectionEnergy(curve, section, duration);
@@ -1103,7 +1428,19 @@ export function buildTrackIntelligence(input: {
         (section.labels.includes("phrase_aligned_candidate") ? 0.12 : 0),
     );
     const harmonicStability = clamp01(
-      (v2?.tonal?.confidence ?? 0) * 0.8 + (v2?.tonal?.keyEstimate ? 0.15 : 0),
+      section.entryTonal || section.exitTonal
+        ? average([
+            section.entryTonal?.stability ?? 0,
+            section.exitTonal?.stability ?? 0,
+          ]) *
+            0.75 +
+            average([
+              section.entryTonal?.keyConfidence ?? 0,
+              section.exitTonal?.keyConfidence ?? 0,
+            ]) *
+              0.25
+        : (v2?.tonal?.confidence ?? 0) * 0.8 +
+            (v2?.tonal?.keyEstimate ? 0.15 : 0),
     );
     const spectralContrast = clamp01(
       Math.abs(
@@ -1333,7 +1670,9 @@ function computeSectionPairTransition(
     fromTrack.profile.tempoEstimate,
     toTrack.profile.tempoEstimate,
   );
-  const harmonic = scoreHarmonicCompatibility(
+  const harmonic = scoreSectionHarmonicCompatibility(
+    fromSection,
+    toSection,
     fromTrack.profile,
     toTrack.profile,
   );
@@ -2209,7 +2548,9 @@ export function scoreSectionPairLocal(
   components.tempo = tempo.score;
 
   // Harmonic
-  const harmonic = scoreHarmonicCompatibility(
+  const harmonic = scoreSectionHarmonicCompatibility(
+    fromSection,
+    toSection,
     fromTrack.profile,
     toTrack.profile,
   );

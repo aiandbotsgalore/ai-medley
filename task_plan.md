@@ -8,7 +8,7 @@ while preserving the current Automatic workflow, immutable artifacts, mandatory
 human selection, and honest completion state.
 
 - [x] Phase 0: Create a recoverable code checkpoint and verify the current baseline.
-- [ ] Phase 2: Add bounded time-varying harmony and confidence-rated structural roles.
+- [x] Phase 2: Add bounded time-varying harmony and confidence-rated structural roles.
 - [ ] Phase 3: Register, verify, score, and expose rendered transition previews.
 - [ ] Phase 4: Complete bounded whole-journey planning and measurable draft originality.
 - [ ] Phase 5: Add append-only, explicit, explainable preference learning and reset.
@@ -18,7 +18,7 @@ Previously completed:
 
 - [x] Phase 1: Add phrase-aware boundaries and confidence-gated vocal-collision avoidance.
 
-Current phase: Phase 2 time-varying harmony and structural roles.
+Current phase: Phase 3 rendered transition audition.
 
 Execution rule: finish and test each phase before beginning the next. Continue
 autonomously between phases; stop only for protected-data risk, unapproved
@@ -34,6 +34,7 @@ read-only. New behavior is versioned and must not rewrite old session data.
 | Error | Attempt | Resolution |
 |---|---:|---|
 | Direct `npm exec tsx` local-audio test emitted an Essentia WASM loader failure before reaching the new assertions. | 1 | The repository-standard `npm test` invocation passed the same test and the complete mocked suite; the ad-hoc invocation is not used as a gate. |
+| Repeated direct `npx tsx src/engine/localAudioAnalysis.test.ts` reproduced the known Essentia WASM loader failure before the new failing-first assertions. | 2 | Do not invoke this test directly again. Use TypeScript for the red contract and the repository-standard `npm test` for runtime verification. |
 
 COMPLETED FOUNDATION PLAN:
 docs/plans/ai-medley-workflow-upgrade-master-plan.md

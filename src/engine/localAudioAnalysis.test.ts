@@ -47,11 +47,56 @@ function writeTestWav(filePath: string) {
   fs.writeFileSync(filePath, buffer);
 }
 
+function writeChangingHarmonyWav(filePath: string) {
+  const sampleRate = 44100;
+  const durationSec = 16;
+  const sampleCount = sampleRate * durationSec;
+  const dataSize = sampleCount * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write("WAVE", 8);
+  buffer.write("fmt ", 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  for (let index = 0; index < sampleCount; index++) {
+    const timeSec = index / sampleRate;
+    const frequencies =
+      timeSec < durationSec / 2
+        ? [261.63, 329.63, 392] // C major
+        : [369.99, 466.16, 554.37]; // F# major
+    const value =
+      frequencies.reduce(
+        (sum, frequency) =>
+          sum + Math.sin(2 * Math.PI * frequency * timeSec) * 0.18,
+        0,
+      ) +
+      (timeSec % 0.5 < 0.018
+        ? 0.16 * Math.exp(-(timeSec % 0.5) * 80)
+        : 0);
+    buffer.writeInt16LE(
+      Math.round(Math.max(-0.95, Math.min(0.95, value)) * 32767),
+      44 + index * 2,
+    );
+  }
+  fs.writeFileSync(filePath, buffer);
+}
+
 const tempDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "ai-medley-local-analysis-"),
 );
 const wavPath = path.join(tempDir, "analysis-test.wav");
 writeTestWav(wavPath);
+const changingHarmonyPath = path.join(tempDir, "changing-harmony.wav");
+writeChangingHarmonyWav(changingHarmonyPath);
 
 try {
   const result = await analyzeLocalAudioFile({
@@ -88,6 +133,7 @@ try {
         Number.isFinite(boundary.timeSec) &&
         boundary.timeSec >= 0 &&
         boundary.timeSec <= result.analysis.duration &&
+        [4, 8, 16].includes(boundary.hierarchyBars) &&
         boundary.confidence >= 0 &&
         boundary.confidence <= 1,
     ),
@@ -105,7 +151,38 @@ try {
         window.confidence <= 1 &&
         ["likely_vocal", "likely_instrumental", "unknown"].includes(
           window.state,
-        ),
+      ),
+    ),
+  );
+  assert.ok(
+    result.analysis.localAnalysisV2.tonal.timeline.windows.length > 0,
+    "current analysis must expose bounded time-varying tonal windows",
+  );
+  assert.ok(
+    result.analysis.localAnalysisV2.tonal.timeline.windows.length <= 240,
+  );
+  assert.ok(
+    result.analysis.localAnalysisV2.tonal.timeline.windows.every(
+      (window) =>
+        window.startSec >= 0 &&
+        window.endSec > window.startSec &&
+        window.endSec <= result.analysis.duration &&
+        window.confidence >= 0 &&
+        window.confidence <= 1 &&
+        window.keyConfidence >= 0 &&
+        window.keyConfidence <= 1 &&
+        window.chordConfidence >= 0 &&
+        window.chordConfidence <= 1 &&
+        window.stability >= 0 &&
+        window.stability <= 1 &&
+        window.changeStrength >= 0 &&
+        window.changeStrength <= 1 &&
+        window.chroma.length === 12,
+    ),
+  );
+  assert.ok(
+    result.analysis.localAnalysisV2.tonal.timeline.warnings.includes(
+      "local_keys_and_chords_are_estimates_not_confirmed_facts",
     ),
   );
   assert.ok(result.analysis.localAnalysisV2.segments.length > 0);
@@ -121,7 +198,25 @@ try {
         segment.vocalPresenceProbability >= 0 &&
         segment.vocalPresenceProbability <= 1 &&
         segment.vocalConfidence >= 0 &&
-        segment.vocalConfidence <= 1,
+        segment.vocalConfidence <= 1 &&
+        [
+          "intro",
+          "verse_like",
+          "chorus_like",
+          "breakdown",
+          "build",
+          "drop",
+          "outro",
+          "unknown",
+        ].includes(segment.structuralRole) &&
+        segment.structuralRoleConfidence >= 0 &&
+        segment.structuralRoleConfidence <= 1 &&
+        segment.localKeyConfidence >= 0 &&
+        segment.localKeyConfidence <= 1 &&
+        segment.localChordConfidence >= 0 &&
+        segment.localChordConfidence <= 1 &&
+        segment.harmonicStability >= 0 &&
+        segment.harmonicStability <= 1,
     ),
   );
   assert.ok(
@@ -148,18 +243,57 @@ try {
     ),
   );
   assert.ok(
+    result.medleyIntelligence.localFacts.some(
+      (fact) => fact.name === "tonal_timeline",
+    ),
+  );
+  assert.ok(
+    result.medleyIntelligence.localFacts.some(
+      (fact) => fact.name === "structural_role_estimate",
+    ),
+  );
+  assert.ok(
     result.medleyIntelligence.sectionScores.every(
       (score) =>
         typeof score.scores.beatAlignment === "number" &&
         typeof score.scores.phraseAlignment === "number" &&
         typeof score.scores.vocalPresence === "number" &&
-        typeof score.scores.vocalConfidence === "number",
+        typeof score.scores.vocalConfidence === "number" &&
+        typeof score.scores.harmonicStability === "number",
     ),
   );
   assert.ok(JSON.stringify(result.analysis.localAnalysisV2).length < 500_000);
   const sourceHash = hashAnalysisSource(wavPath);
   assertValidLocalAnalysis(result.analysis, sourceHash);
   assert.equal(isReusableLocalAnalysis(result.analysis, sourceHash), true);
+
+  const changingHarmony = await analyzeLocalAudioFile({
+    filePath: changingHarmonyPath,
+    workDir: tempDir,
+    trackId: "changing-harmony",
+    filename: "changing-harmony.wav",
+  });
+  const tonalWindows =
+    changingHarmony.analysis.localAnalysisV2.tonal.timeline.windows;
+  assert.ok(tonalWindows.length >= 3);
+  assert.ok(
+    Math.max(...tonalWindows.map((window) => window.changeStrength)) >= 0.12,
+    "a deliberate C-major to F-sharp-major fixture must expose a tonal change",
+  );
+  const confidentLocalLabels = new Set(
+    tonalWindows.flatMap((window) => [
+      ...(window.keyConfidence >= 0.2 && window.keyEstimate
+        ? [window.keyEstimate]
+        : []),
+      ...(window.chordConfidence >= 0.18 && window.chordEstimate
+        ? [window.chordEstimate]
+        : []),
+    ]),
+  );
+  assert.ok(
+    confidentLocalLabels.size >= 2,
+    "time-varying harmony must retain more than one confident local label for a deliberate modulation",
+  );
 
   const invalidPath = path.join(tempDir, "invalid.mp3");
   fs.writeFileSync(invalidPath, "not an audio file");

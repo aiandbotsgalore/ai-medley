@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 export const LOCAL_ANALYSIS_SCHEMA_VERSION = "local_audio_analysis_v2";
-export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.2.0";
+export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.3.0";
 export const LOCAL_ANALYSIS_HASH_ALGORITHM = "sha256";
 
 export function hashAnalysisSource(filePath: string) {
@@ -79,6 +79,44 @@ export function getLocalAnalysisValidationErrors(
     )
   ) {
     errors.push("analysis contains an invalid section interval");
+  } else if (
+    v2.segments.some(
+      (segment: any) =>
+        ![
+          "intro",
+          "verse_like",
+          "chorus_like",
+          "breakdown",
+          "build",
+          "drop",
+          "outro",
+          "unknown",
+        ].includes(segment?.structuralRole) ||
+        !Number.isFinite(segment?.structuralRoleConfidence) ||
+        segment.structuralRoleConfidence < 0 ||
+        segment.structuralRoleConfidence > 1,
+    )
+  ) {
+    errors.push("analysis contains an invalid structural role estimate");
+  }
+  const tonalWindows = v2?.tonal?.timeline?.windows;
+  if (!Array.isArray(tonalWindows)) {
+    errors.push("analysis has no time-varying tonal timeline");
+  } else if (tonalWindows.length > 240) {
+    errors.push("analysis tonal timeline exceeds its bounded window limit");
+  } else if (
+    tonalWindows.some(
+      (window: any) =>
+        !Number.isFinite(window?.startSec) ||
+        !Number.isFinite(window?.endSec) ||
+        window.startSec < 0 ||
+        window.endSec <= window.startSec ||
+        window.endSec > analysis.duration + 0.01 ||
+        !Array.isArray(window.chroma) ||
+        window.chroma.length !== 12,
+    )
+  ) {
+    errors.push("analysis contains an invalid tonal window");
   }
   if (!allNumbersFinite(analysis)) {
     errors.push("analysis contains NaN or Infinity");
