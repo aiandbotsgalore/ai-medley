@@ -43,6 +43,7 @@ export function hydrateAutomaticTransitionReplay(input: {
     actualFromExitSec: input.result.actualFromExitSec,
     actualToEntrySec: input.result.actualToEntrySec,
     previewPath: input.result.outputPath,
+    previewEvidence: input.result.previewEvidence ?? null,
     error: null,
   };
   if (!Array.isArray(input.session.registeredFiles)) {

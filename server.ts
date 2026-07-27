@@ -39,6 +39,8 @@ import {
   ExecutionReportSchema,
   ProjectBriefSchema,
   QualityReviewSchema,
+  TransitionPreviewArtifactSchema,
+  TransitionPreviewQualitySchema,
   TransitionExecutionRequestSchema,
   createTransitionCandidateAuthority,
   bindLegacyArrangementAuthority,
@@ -49,7 +51,9 @@ import {
   validateProjectBriefContext,
   validateTransitionExecutionContext,
   type ArrangementPlan,
+  type ResolvedTransition,
   type SpecialistContext,
+  type TransitionPreviewArtifact,
 } from "./src/types/specialistWorkflow";
 import {
   MANUAL_TOOL_CONTRACT_VERSION,
@@ -195,9 +199,17 @@ import {
 import { buildCandidateReviewProjection } from "./src/server/candidateReviewProjection";
 import {
   bindAutomaticCorrectionPolicy,
+  CORRECTION_POLICY_VERSION,
   getAllowedCorrectionPresets,
 } from "./src/server/correctionPolicy";
 import { reconcileStartupState } from "./src/server/startupReconciliation";
+import {
+  analyzeTransitionPreviewFile,
+  type TransitionPreviewVocalEvidence,
+} from "./src/server/transitionPreviewQuality";
+import type {
+  ServerTransitionExecutionRecords,
+} from "./src/server/transitionResolution";
 
 const localEnvPath = path.join(process.cwd(), ".env.local");
 dotenv.config({ path: [localEnvPath, path.join(process.cwd(), ".env")] });
@@ -286,6 +298,147 @@ function getServerGeneratedPreviewPath(sessionId: string, value: unknown) {
   if (path.dirname(resolved) !== sessionDir) return null;
   if (!/^transition-exec-\d{3}-[a-zA-Z0-9_-]+\.mp3$/.test(name)) return null;
   return resolved;
+}
+
+function getTransitionVocalEvidence(
+  sessionId: string,
+  transition: Pick<
+    ResolvedTransition,
+    "fromTrackId" | "fromSectionId" | "toTrackId" | "toSectionId"
+  >,
+): TransitionPreviewVocalEvidence {
+  const tracks = getSessionTrackIntelligence(sessionId);
+  const fromTrack = tracks.find(
+    (track: TrackIntelligence) =>
+      track.profile.trackId === transition.fromTrackId,
+  );
+  const toTrack = tracks.find(
+    (track: TrackIntelligence) =>
+      track.profile.trackId === transition.toTrackId,
+  );
+  const fromSection = fromTrack?.sectionScores.find(
+    (section) => section.sectionId === transition.fromSectionId,
+  );
+  const toSection = toTrack?.sectionScores.find(
+    (section) => section.sectionId === transition.toSectionId,
+  );
+  const fromConfidence = Number(fromSection?.scores.vocalConfidence ?? 0);
+  const toConfidence = Number(toSection?.scores.vocalConfidence ?? 0);
+  const confidence = Math.max(
+    0,
+    Math.min(1, Math.min(fromConfidence, toConfidence)),
+  );
+  if (confidence < 0.45) return { risk: null, confidence };
+  const risk =
+    Number(fromSection?.scores.vocalPresence ?? 0.5) *
+    Number(toSection?.scores.vocalPresence ?? 0.5) *
+    confidence;
+  return { risk: Math.max(0, Math.min(1, risk)), confidence };
+}
+
+async function buildRegisteredTransitionPreviews(input: {
+  sessionId: string;
+  planHash: string;
+  transitions: ResolvedTransition[];
+  executionRecords: ServerTransitionExecutionRecords;
+  correctionPresets: Map<
+    string,
+    TransitionPreviewArtifact["correctionPreset"]
+  >;
+}) {
+  const artifacts: TransitionPreviewArtifact[] = [];
+  for (const transition of input.transitions) {
+    const previewPath = getServerGeneratedPreviewPath(
+      input.sessionId,
+      transition.outputPath,
+    );
+    const execution = input.executionRecords[transition.transitionId];
+    if (
+      !previewPath ||
+      !execution?.success ||
+      !execution.previewPath ||
+      path.resolve(execution.previewPath) !== previewPath
+    ) {
+      throw new Error(
+        `${transition.transitionId}: The registered transition preview is missing or does not match its server execution`,
+      );
+    }
+    if (!fs.existsSync(previewPath)) {
+      throw new Error(`${transition.transitionId}: The transition preview file is missing`);
+    }
+    const stat = fs.lstatSync(previewPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`${transition.transitionId}: The transition preview is not a regular file`);
+    }
+    const sha256 = sha256File(previewPath);
+    const probeOutput = await execFfmpeg(["-i", previewPath]);
+    const probe = parseFfmpegAudioProbe(probeOutput);
+    assertExpectedPreviewArtifact({
+      sizeBytes: stat.size,
+      probe,
+      expectedDurationSec: transition.durationUsed,
+    });
+
+    const priorEvidence = execution.previewEvidence ?? null;
+    if (
+      priorEvidence &&
+      (
+        priorEvidence.sizeBytes !== stat.size ||
+        priorEvidence.sha256 !== sha256 ||
+        Math.abs(priorEvidence.durationSec - probe.durationSec) > 0.05
+      )
+    ) {
+      throw new Error(
+        `${transition.transitionId}: The transition preview no longer matches its verified execution evidence`,
+      );
+    }
+    const quality = priorEvidence
+      ? TransitionPreviewQualitySchema.parse(priorEvidence.quality)
+      : await analyzeTransitionPreviewFile({
+          filePath: previewPath,
+          expectedDurationSec: transition.durationUsed,
+          timing: {
+            plannedFromExitSec: transition.fromExitSec,
+            plannedToEntrySec: transition.toEntrySec,
+            actualFromExitSec: transition.actualFromExitSec,
+            actualToEntrySec: transition.actualToEntrySec,
+          },
+          vocalEvidence: getTransitionVocalEvidence(
+            input.sessionId,
+            transition,
+          ),
+        });
+    if (!quality.technicallyValid) {
+      throw new Error(
+        `${transition.transitionId}: Transition preview failed technical validation: ${quality.hardFailures.join(" ")}`,
+      );
+    }
+    const verifiedAt = priorEvidence?.verifiedAt ?? new Date().toISOString();
+    artifacts.push(
+      TransitionPreviewArtifactSchema.parse({
+        schemaVersion: 1,
+        transitionId: transition.transitionId,
+        fromTrackId: transition.fromTrackId,
+        fromSectionId: transition.fromSectionId,
+        toTrackId: transition.toTrackId,
+        toSectionId: transition.toSectionId,
+        planHash: input.planHash,
+        outputPath: previewPath,
+        sizeBytes: stat.size,
+        sha256,
+        durationSec: probe.durationSec,
+        actualFromExitSec: transition.actualFromExitSec,
+        actualToEntrySec: transition.actualToEntrySec,
+        durationUsed: transition.durationUsed,
+        correctionPolicyVersion: CORRECTION_POLICY_VERSION,
+        correctionPreset:
+          input.correctionPresets.get(transition.transitionId) ?? null,
+        quality,
+        verifiedAt,
+      }),
+    );
+  }
+  return artifacts;
 }
 
 function resolveReadableAudioPath(filePath: string, sessionId?: string) {
@@ -1474,17 +1627,47 @@ app.post("/api/session/audio-review", async (req, res) => {
       );
       if (!fs.existsSync(candidatePath)) throw new Error("Registered candidate audio is missing");
       const resolvedTransitions = candidate.resolvedTransitions ?? [];
-      const knownTransitions = resolvedTransitions.map((transition) => ({
-        transitionId: transition.transitionId,
-        fromTrackId: transition.fromTrackId,
-        toTrackId: transition.toTrackId,
-        style: transition.style,
-        allowedCorrectionPresets: getAllowedCorrectionPresets({
-          duration: transition.durationUsed,
+      const previewByTransitionId = new Map(
+        (candidate.transitionPreviews ?? []).map((preview) => [
+          preview.transitionId,
+          preview,
+        ]),
+      );
+      const knownTransitions = resolvedTransitions.map((transition) => {
+        const preview = previewByTransitionId.get(transition.transitionId);
+        return {
+          transitionId: transition.transitionId,
+          fromTrackId: transition.fromTrackId,
+          toTrackId: transition.toTrackId,
           style: transition.style,
-          executionPermissions: transition.executionPermissions,
-        }),
-      }));
+          allowedCorrectionPresets: getAllowedCorrectionPresets({
+            duration: transition.durationUsed,
+            style: transition.style,
+            executionPermissions: transition.executionPermissions,
+          }),
+          ...(preview
+            ? {
+                previewFacts: {
+                  warnings: preview.quality.warnings,
+                  peakDbfs: preview.quality.peakDbfs,
+                  clippingRatio: preview.quality.clippingRatio,
+                  silenceRatio: preview.quality.silenceRatio,
+                  seamEnergyDip: preview.quality.seamEnergyDip,
+                  loudnessJumpDb: preview.quality.loudnessJumpDb,
+                  spectralShock: preview.quality.spectralShock,
+                  rhythmDiscontinuity:
+                    preview.quality.rhythmDiscontinuity,
+                  vocalCollisionRisk:
+                    preview.quality.vocalCollisionRisk,
+                  vocalCollisionConfidence:
+                    preview.quality.vocalCollisionConfidence,
+                  plannedTimingDeltaSec:
+                    preview.quality.plannedTimingDeltaSec,
+                },
+              }
+            : {}),
+        };
+      });
       if (!knownTransitions.length) {
         throw new Error("Automatic audio review requires the candidate's locked transition evidence");
       }
@@ -1498,17 +1681,38 @@ app.post("/api/session/audio-review", async (req, res) => {
         const transition = resolvedTransitions.find(
           (item) => item.transitionId === transitionId,
         );
-        if (!transition?.outputPath) {
+        const preview = candidate.transitionPreviews?.find(
+          (item) => item.transitionId === transitionId,
+        );
+        if (
+          !transition?.outputPath ||
+          !preview ||
+          !preview.quality.technicallyValid ||
+          path.resolve(preview.outputPath) !==
+            path.resolve(transition.outputPath)
+        ) {
           throw new Error("Requested transition preview is not registered");
+        }
+        const filePath = assertRegisteredSafeFile(
+          workDir,
+          sessionId,
+          preview.outputPath,
+          registeredPaths,
+        );
+        const stat = fs.lstatSync(filePath);
+        if (
+          !stat.isFile() ||
+          stat.isSymbolicLink() ||
+          stat.size !== preview.sizeBytes ||
+          sha256File(filePath) !== preview.sha256
+        ) {
+          throw new Error(
+            "Requested transition preview failed its integrity check",
+          );
         }
         return {
           transitionId,
-          filePath: assertRegisteredSafeFile(
-            workDir,
-            sessionId,
-            transition.outputPath,
-            registeredPaths,
-          ),
+          filePath,
         };
       });
       const liveTestModel = process.env.NODE_ENV === "test" &&
@@ -3054,6 +3258,54 @@ app.get("/api/session/:sessionId/candidates/:candidateId/audio", (req, res) => {
   }
 });
 
+app.get(
+  "/api/session/:sessionId/candidates/:candidateId/previews/:transitionId/audio",
+  (req, res) => {
+    try {
+      const { sessionId, candidateId, transitionId } = req.params;
+      validateSessionId(sessionId);
+      const manifest = readCandidateManifest(workDir, sessionId);
+      const candidate = manifest.candidates.find(
+        (item) => item.candidateId === candidateId,
+      );
+      if (!candidate) {
+        return res.status(404).json({ error: "Candidate is not registered" });
+      }
+      const preview = candidate.transitionPreviews?.find(
+        (item) => item.transitionId === transitionId,
+      );
+      if (!preview) {
+        return res.status(404).json({
+          error: "Transition preview is not registered for this candidate",
+        });
+      }
+      const audioPath = assertRegisteredSafeFile(
+        workDir,
+        sessionId,
+        preview.outputPath,
+        candidate.previewPaths,
+      );
+      if (!fs.existsSync(audioPath)) {
+        return res.status(404).json({ error: "Transition preview audio is missing" });
+      }
+      const stat = fs.lstatSync(audioPath);
+      if (
+        !stat.isFile() ||
+        stat.isSymbolicLink() ||
+        stat.size !== preview.sizeBytes ||
+        sha256File(audioPath) !== preview.sha256
+      ) {
+        return res.status(409).json({
+          error: "Transition preview audio failed its integrity check",
+        });
+      }
+      return sendRegisteredCandidateAudio(req, res, audioPath, stat.size);
+    } catch (error: any) {
+      return res.status(400).json({ error: error.message });
+    }
+  },
+);
+
 app.get("/api/session/:sessionId/state", (req, res) => {
   try {
     validateSessionId(req.params.sessionId);
@@ -3807,11 +4059,46 @@ app.post("/api/apply-transition", async (req, res) => {
       ? fs.statSync(stagedTransitionPath).size
       : 0;
     const previewProbeOutput = await execFfmpeg(["-i", stagedTransitionPath]);
+    const previewProbe = parseFfmpegAudioProbe(previewProbeOutput);
     assertExpectedPreviewArtifact({
       sizeBytes: previewSize,
-      probe: parseFfmpegAudioProbe(previewProbeOutput),
+      probe: previewProbe,
       expectedDurationSec: transitionDuration,
     });
+    const previewQuality = await analyzeTransitionPreviewFile({
+      filePath: stagedTransitionPath,
+      expectedDurationSec: transitionDuration,
+      timing: {
+        plannedFromExitSec: Number(
+          plannedTransition?.fromExitSec ?? actualFromExit,
+        ),
+        plannedToEntrySec: Number(
+          plannedTransition?.toEntrySec ?? actualToEntry,
+        ),
+        actualFromExitSec: actualFromExit,
+        actualToEntrySec: actualToEntry,
+      },
+      vocalEvidence: automaticExecution
+        ? getTransitionVocalEvidence(sessionId, {
+            fromTrackId,
+            fromSectionId,
+            toTrackId,
+            toSectionId,
+          })
+        : { risk: null, confidence: 0 },
+    });
+    if (!previewQuality.technicallyValid) {
+      throw new Error(
+        `Transition preview failed technical validation: ${previewQuality.hardFailures.join(" ")}`,
+      );
+    }
+    const previewEvidence = {
+      sizeBytes: previewSize,
+      sha256: sha256File(stagedTransitionPath),
+      durationSec: previewProbe.durationSec,
+      quality: previewQuality,
+      verifiedAt: new Date().toISOString(),
+    };
     fs.renameSync(stagedTransitionPath, outputTransitionPath);
 
     if (session) {
@@ -3854,6 +4141,7 @@ app.post("/api/apply-transition", async (req, res) => {
         actualFromExitSec: actualFromExit,
         actualToEntrySec: actualToEntry,
         previewPath: outputTransitionPath,
+        previewEvidence,
         error: null,
       };
     }
@@ -3913,6 +4201,7 @@ app.post("/api/apply-transition", async (req, res) => {
       estimatedQuality: Math.round(
         75 + (useBeatAlign ? 8 : 0) + (style === "mashup_layer" ? -5 : 5),
       ),
+      previewEvidence,
       assemblyHint:
         "Use actualFromExitSec / actualToEntrySec (or the recommended* fields) to trim the main snippets before concatenating with this transition file. Do NOT concat the full original snippets + this transition file.",
     };
@@ -3939,6 +4228,7 @@ app.post("/api/apply-transition", async (req, res) => {
         actualFromExitSec: null,
         actualToEntrySec: null,
         previewPath: null,
+        previewEvidence: null,
         error: err.message,
       };
     }
@@ -4380,6 +4670,39 @@ app.post("/api/render-review-candidate", async (req, res) => {
           "Duplicate candidate plan rejected before rendering; the existing draft is already available for review",
         );
       }
+      if (automaticSession && (!planHash || !persistedResolvedTransitions)) {
+        throw new Error(
+          "Automatic candidate rendering requires a complete hashed transition plan",
+        );
+      }
+      const correctionPresets = new Map<
+        string,
+        TransitionPreviewArtifact["correctionPreset"]
+      >();
+      const priorReview = QualityReviewSchema.safeParse(session.qualityReview);
+      if (
+        priorReview.success &&
+        priorReview.data.arrangementVersion + 1 === arrangementVersion
+      ) {
+        for (const correction of priorReview.data.corrections) {
+          if (correction.correctionPreset) {
+            correctionPresets.set(
+              correction.transitionId,
+              correction.correctionPreset,
+            );
+          }
+        }
+      }
+      const transitionPreviews = automaticSession
+        ? await buildRegisteredTransitionPreviews({
+            sessionId,
+            planHash: planHash!,
+            transitions: persistedResolvedTransitions!,
+            executionRecords:
+              session.executionResults?.[executionVersion] ?? {},
+            correctionPresets,
+          })
+        : undefined;
 
       // === TIMING NORMALIZATION: resolve final timing values with fallback chain ===
       // Priority: actualFromExitSec → fromExitSec → exitSec (and same for entry side).
@@ -4935,10 +5258,14 @@ app.post("/api/render-review-candidate", async (req, res) => {
       fs.renameSync(outputPath, immutableOutputPath);
       const sizeBytes = fs.statSync(immutableOutputPath).size;
       const sha256 = sha256File(immutableOutputPath);
-      const previewPaths = transitions
-        .map((item: any) => item.outputPath)
-        .map((item: unknown) => getServerGeneratedPreviewPath(sessionId, item))
-        .filter((item: string | null): item is string => item !== null);
+      const previewPaths = transitionPreviews
+        ? transitionPreviews.map((item) => item.outputPath)
+        : transitions
+            .map((item: any) => item.outputPath)
+            .map((item: unknown) =>
+              getServerGeneratedPreviewPath(sessionId, item),
+            )
+            .filter((item: string | null): item is string => item !== null);
       const candidate = {
         candidateId,
         candidateVersion,
@@ -4955,6 +5282,7 @@ app.post("/api/render-review-candidate", async (req, res) => {
           validationPath,
         ],
         previewPaths,
+        transitionPreviews,
         sizeBytes,
         sha256,
         durationSec,

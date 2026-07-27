@@ -4,6 +4,7 @@ import {
   QualityReviewSchema,
   type QualityReview,
   type RenderCandidate,
+  type TransitionPreviewQuality,
 } from "../types/specialistWorkflow";
 import { CORRECTION_POLICY_VERSION } from "./correctionPolicy";
 
@@ -64,6 +65,20 @@ export type AudioReviewTransition = {
   toTrackId: string;
   style: string;
   allowedCorrectionPresets: Array<z.infer<typeof CorrectionPresetSchema>>;
+  previewFacts?: Pick<
+    TransitionPreviewQuality,
+    | "warnings"
+    | "peakDbfs"
+    | "clippingRatio"
+    | "silenceRatio"
+    | "seamEnergyDip"
+    | "loudnessJumpDb"
+    | "spectralShock"
+    | "rhythmDiscontinuity"
+    | "vocalCollisionRisk"
+    | "vocalCollisionConfidence"
+    | "plannedTimingDeltaSec"
+  >;
 };
 
 export type GeminiAudioReviewInput = {
@@ -178,6 +193,7 @@ export function buildAudioReviewPrompt(input: Pick<GeminiAudioReviewInput, "mode
     toTrackId: transition.toTrackId,
     style: transition.style,
     allowedCorrectionPresets: transition.allowedCorrectionPresets,
+    previewFacts: transition.previewFacts,
   }));
   return JSON.stringify({
     correctionPolicyVersion: CORRECTION_POLICY_VERSION,

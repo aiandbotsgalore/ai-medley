@@ -6,6 +6,7 @@ import {
   type CandidateManifest,
   type QualityReview,
   type RenderCandidate,
+  type TransitionPreviewQuality,
 } from "../types/specialistWorkflow";
 import { assertRegisteredSafeFile, sha256File } from "./candidateStore";
 import type { FinalizationJournal } from "./finalizationTransaction";
@@ -46,6 +47,19 @@ export type CandidatePlanChange = {
   summary: string;
 };
 
+export type CandidateTransitionPreview = {
+  transitionId: string;
+  previewNumber: number;
+  fromTrackId: string;
+  toTrackId: string;
+  durationSec: number;
+  audioUrl: string;
+  audioIntegrityVerified: boolean;
+  audioProblem: string | null;
+  correctionPreset: string | null;
+  quality: TransitionPreviewQuality;
+};
+
 export type CandidateReviewItem = {
   candidateId: string;
   draftNumber: number;
@@ -64,6 +78,7 @@ export type CandidateReviewItem = {
   reviewSummary: string;
   reviewModel: string | null;
   transitionConcerns: CandidateTransitionConcern[];
+  transitionPreviews: CandidateTransitionPreview[];
   warnings: string[];
   planChanges: CandidatePlanChange[];
   createdAt: string;
@@ -280,6 +295,49 @@ export function buildCandidateReviewProjection(input: {
       audioProblem = String(error?.message || "Candidate audio is unavailable");
     }
     const audioIntegrityVerified = audioProblem === null;
+    const transitionPreviews = (candidate.transitionPreviews ?? []).map(
+      (preview, previewIndex): CandidateTransitionPreview => {
+        let previewProblem: string | null = null;
+        try {
+          const previewPath = assertRegisteredSafeFile(
+            workDir,
+            state.sessionId,
+            preview.outputPath,
+            candidate.previewPaths,
+          );
+          const previewStat = fs.lstatSync(previewPath);
+          if (
+            !previewStat.isFile() ||
+            previewStat.isSymbolicLink() ||
+            previewStat.size !== preview.sizeBytes ||
+            sha256File(previewPath) !== preview.sha256
+          ) {
+            throw new Error(
+              "The registered transition clip does not match its manifest record",
+            );
+          }
+        } catch (error: any) {
+          previewProblem = String(
+            error?.message || "Transition preview audio is unavailable",
+          );
+        }
+        return {
+          transitionId: preview.transitionId,
+          previewNumber: previewIndex + 1,
+          fromTrackId: preview.fromTrackId,
+          toTrackId: preview.toTrackId,
+          durationSec: preview.durationSec,
+          audioUrl:
+            `/api/session/${encodeURIComponent(state.sessionId)}` +
+            `/candidates/${encodeURIComponent(candidate.candidateId)}` +
+            `/previews/${encodeURIComponent(preview.transitionId)}/audio`,
+          audioIntegrityVerified: previewProblem === null,
+          audioProblem: previewProblem,
+          correctionPreset: preview.correctionPreset,
+          quality: preview.quality,
+        };
+      },
+    );
     const actions: CandidateReviewAction[] = ["copy_candidate_path"];
     if (audioIntegrityVerified) actions.unshift("play_candidate");
     if (
@@ -323,6 +381,7 @@ export function buildCandidateReviewProjection(input: {
         requestedChange: correction.requestedChange,
         correctionPreset: correction.correctionPreset ?? null,
       })),
+      transitionPreviews,
       warnings: [...new Set([...candidate.warnings, ...(technical?.warnings ?? []), ...(review?.warnings ?? [])])],
       planChanges: describePlanChanges(candidate, candidate.parentCandidateId ? byId.get(candidate.parentCandidateId) ?? null : null),
       createdAt: candidate.createdAt,

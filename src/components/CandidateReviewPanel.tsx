@@ -109,6 +109,122 @@ function CopyPathButton({ path, label = "Copy path" }: { path: string; label?: s
   );
 }
 
+function TransitionPreviewList({
+  candidate,
+}: {
+  candidate: CandidateReviewItem;
+}) {
+  if (!candidate.transitionPreviews.length) return null;
+  return (
+    <section
+      aria-labelledby={`transition-previews-${candidate.candidateId}`}
+      className="border-t border-white/10 px-5 py-6 sm:px-8"
+    >
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h4
+            id={`transition-previews-${candidate.candidateId}`}
+            className="text-sm font-semibold text-white"
+          >
+            Listen to each transition
+          </h4>
+          <p className="mt-1 text-xs leading-5 text-[#7F8A8E]">
+            These are the exact verified handoff clips used to evaluate this draft.
+          </p>
+        </div>
+        <div className="text-xs text-[#687478]">
+          {candidate.transitionPreviews.length} registered clip{candidate.transitionPreviews.length === 1 ? "" : "s"}
+        </div>
+      </div>
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        {candidate.transitionPreviews.map((preview) => (
+          <article
+            key={preview.transitionId}
+            className="rounded-xl border border-white/10 bg-black/20 p-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium text-[#DDE4E6]">
+                  Transition {preview.previewNumber}
+                </div>
+                <div className="mt-1 text-xs text-[#758084]">
+                  {formatDuration(preview.durationSec)}
+                  {preview.correctionPreset
+                    ? ` · ${preview.correctionPreset.replaceAll("_", " ")} correction`
+                    : " · original transition"}
+                </div>
+              </div>
+              <span
+                className={`rounded-full border px-2 py-1 text-[10px] font-semibold ${
+                  preview.audioIntegrityVerified
+                    ? "border-emerald-300/25 bg-emerald-300/[0.07] text-emerald-200"
+                    : "border-red-300/25 bg-red-300/[0.07] text-red-200"
+                }`}
+              >
+                {preview.audioIntegrityVerified ? "Verified clip" : "Clip unavailable"}
+              </span>
+            </div>
+            {preview.audioIntegrityVerified ? (
+              <audio
+                controls
+                preload="metadata"
+                src={preview.audioUrl}
+                className="mt-3 h-10 w-full [color-scheme:dark]"
+                aria-label={`Play transition ${preview.previewNumber} from Draft ${candidate.draftNumber}`}
+              />
+            ) : (
+              <div role="alert" className="mt-3 text-xs leading-5 text-red-200">
+                {preview.audioProblem}
+              </div>
+            )}
+            <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] text-[#7F8A8E] sm:grid-cols-4">
+              <div>
+                <span className="block text-[#5F6A6E]">Peak</span>
+                <span className="text-[#B4BEC1]">
+                  {preview.quality.peakDbfs === null
+                    ? "Unknown"
+                    : `${preview.quality.peakDbfs.toFixed(1)} dBFS`}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[#5F6A6E]">Silence</span>
+                <span className="text-[#B4BEC1]">
+                  {Math.round(preview.quality.silenceRatio * 100)}%
+                </span>
+              </div>
+              <div>
+                <span className="block text-[#5F6A6E]">Tone change</span>
+                <span className="text-[#B4BEC1]">
+                  {Math.round(preview.quality.spectralShock * 100)}%
+                </span>
+              </div>
+              <div>
+                <span className="block text-[#5F6A6E]">Vocal overlap</span>
+                <span className="text-[#B4BEC1]">
+                  {preview.quality.vocalCollisionRisk === null
+                    ? "Unknown"
+                    : `${Math.round(preview.quality.vocalCollisionRisk * 100)}%`}
+                </span>
+              </div>
+            </div>
+            {preview.quality.warnings.length > 0 ? (
+              <ul className="mt-3 space-y-1 border-t border-white/[0.07] pt-3 text-xs leading-5 text-[#D2B986]">
+                {preview.quality.warnings.map((warning) => (
+                  <li key={warning}>• {warning}</li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-3 border-t border-white/[0.07] pt-3 text-xs text-emerald-200/75">
+                No technical seam warning was detected. Your ears still make the final decision.
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function TechnicalDetails({ candidate }: { candidate: CandidateReviewItem }) {
   const notices = [...candidate.technicalIssues, ...candidate.warnings];
   return (
@@ -379,6 +495,8 @@ export default function CandidateReviewPanel({
                     </div>
                   )}
                 </div>
+
+                <TransitionPreviewList candidate={activeCandidate} />
 
                 <div className="grid border-t border-white/10 lg:grid-cols-[1.25fr_0.75fr]">
                   <section className="border-b border-white/10 p-5 sm:p-7 lg:border-b-0 lg:border-r">

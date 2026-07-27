@@ -67,6 +67,28 @@ function makeCandidate(
   };
 }
 
+const validPreviewQuality = {
+  policyVersion: 1 as const,
+  analysisVersion: "transition-preview-quality-v1" as const,
+  technicallyValid: true,
+  hardFailures: [],
+  warnings: [],
+  sampleRateHz: 48_000 as const,
+  channels: 2 as const,
+  peakDbfs: -2,
+  clippingRatio: 0,
+  silenceRatio: 0,
+  longestSilenceSec: 0,
+  seamEnergyDip: 0.1,
+  loudnessJumpDb: 1,
+  spectralShock: 0.1,
+  rhythmDiscontinuity: null,
+  vocalCollisionRisk: null,
+  vocalCollisionConfidence: 0,
+  plannedTimingDeltaSec: 0,
+  measuredAt: "2026-07-26T00:00:00.000Z",
+};
+
 registerCandidate(root, sessionId, makeCandidate(1, "first candidate", 90));
 registerCandidate(
   root,
@@ -218,6 +240,102 @@ fs.appendFileSync(tamperedPath, "changed");
 assert.throws(
   () => promoteCandidate(root, tamperSession, "candidate-001"),
   /integrity check failed/,
+);
+
+const previewSession = "registered-preview-test";
+const previewDir = path.join(root, previewSession);
+fs.mkdirSync(previewDir, { recursive: true });
+const previewCandidatePath = path.join(previewDir, "candidate-001.mp3");
+const registeredPreviewPath = path.join(
+  previewDir,
+  "transition-exec-001-a_to_b.mp3",
+);
+fs.writeFileSync(previewCandidatePath, "candidate with registered preview");
+fs.writeFileSync(registeredPreviewPath, "verified transition preview");
+const resolvedTransition = {
+  transitionId: "transition-1",
+  fromTrackId: "track-a",
+  fromSectionId: "track-a-section-1",
+  toTrackId: "track-b",
+  toSectionId: "track-b-section-1",
+  fromExitSec: 30,
+  toEntrySec: 4,
+  duration: 4,
+  style: "smooth_blend" as const,
+  beatAlign: true,
+  notes: "",
+  actualFromExitSec: 30,
+  actualToEntrySec: 4,
+  durationUsed: 4,
+  outputPath: registeredPreviewPath,
+  executionVersion: 1,
+};
+const previewPlanHash = computeCandidatePlanHash([resolvedTransition])!;
+const candidateWithPreview: RenderCandidate = {
+  candidateId: "candidate-001",
+  candidateVersion: 1,
+  parentCandidateId: null,
+  arrangementVersion: 1,
+  executionVersion: 1,
+  planHash: previewPlanHash,
+  resolvedTransitions: [resolvedTransition],
+  outputPath: previewCandidatePath,
+  debugPaths: [],
+  previewPaths: [registeredPreviewPath],
+  transitionPreviews: [{
+    schemaVersion: 1,
+    transitionId: resolvedTransition.transitionId,
+    fromTrackId: resolvedTransition.fromTrackId,
+    fromSectionId: resolvedTransition.fromSectionId,
+    toTrackId: resolvedTransition.toTrackId,
+    toSectionId: resolvedTransition.toSectionId,
+    planHash: previewPlanHash,
+    outputPath: registeredPreviewPath,
+    sizeBytes: fs.statSync(registeredPreviewPath).size,
+    sha256: sha256File(registeredPreviewPath),
+    durationSec: 4,
+    actualFromExitSec: 30,
+    actualToEntrySec: 4,
+    durationUsed: 4,
+    correctionPolicyVersion: 1,
+    correctionPreset: null,
+    quality: validPreviewQuality,
+    verifiedAt: "2026-07-26T00:00:00.000Z",
+  }],
+  sizeBytes: fs.statSync(previewCandidatePath).size,
+  sha256: sha256File(previewCandidatePath),
+  durationSec: 30,
+  technicallyValid: true,
+  metrics: {},
+  reviewStatus: "pending",
+  warnings: [],
+  createdAt: "2026-07-26T00:00:00.000Z",
+};
+registerCandidate(root, previewSession, candidateWithPreview, "automatic");
+assert.equal(
+  readCandidateManifest(root, previewSession).candidates[0]
+    .transitionPreviews?.[0].sha256,
+  sha256File(registeredPreviewPath),
+);
+assert.throws(
+  () =>
+    writeCandidateManifestAtomic(root, previewSession, {
+      ...readCandidateManifest(root, previewSession),
+      candidates: [{
+        ...candidateWithPreview,
+        transitionPreviews: [{
+          ...candidateWithPreview.transitionPreviews![0],
+          planHash: "d".repeat(64),
+        }],
+      }],
+    }),
+  /does not match its resolved transition/i,
+);
+fs.appendFileSync(registeredPreviewPath, "tampered");
+assert.throws(
+  () =>
+    registerCandidate(root, previewSession, candidateWithPreview, "automatic"),
+  /integrity validation/i,
 );
 
 const limitSession = "limit-test";

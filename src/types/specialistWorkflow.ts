@@ -172,6 +172,49 @@ export const ResolvedTransitionSchema = ArrangementTransitionSchema.extend({
   executionVersion: z.number().int().positive(),
 });
 
+export const TransitionPreviewQualitySchema = z.strictObject({
+  policyVersion: z.literal(1),
+  analysisVersion: z.literal("transition-preview-quality-v1"),
+  technicallyValid: z.boolean(),
+  hardFailures: WarningList,
+  warnings: WarningList,
+  sampleRateHz: z.literal(48_000),
+  channels: z.literal(2),
+  peakDbfs: z.number().min(-240).max(24).nullable(),
+  clippingRatio: z.number().min(0).max(1),
+  silenceRatio: z.number().min(0).max(1),
+  longestSilenceSec: z.number().nonnegative().max(30),
+  seamEnergyDip: z.number().min(0).max(1),
+  loudnessJumpDb: z.number().nonnegative().max(120).nullable(),
+  spectralShock: z.number().min(0).max(1),
+  rhythmDiscontinuity: z.number().min(0).max(1).nullable(),
+  vocalCollisionRisk: z.number().min(0).max(1).nullable(),
+  vocalCollisionConfidence: z.number().min(0).max(1),
+  plannedTimingDeltaSec: z.number().nonnegative().max(120),
+  measuredAt: z.string().datetime(),
+});
+
+export const TransitionPreviewArtifactSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  transitionId: Id,
+  fromTrackId: Id,
+  fromSectionId: Id,
+  toTrackId: Id,
+  toSectionId: Id,
+  planHash: z.string().regex(/^[a-f0-9]{64}$/),
+  outputPath: z.string().trim().min(1).max(1_000),
+  sizeBytes: z.number().int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  durationSec: z.number().positive().max(30.5),
+  actualFromExitSec: z.number().nonnegative(),
+  actualToEntrySec: z.number().nonnegative(),
+  durationUsed: z.number().positive().max(30),
+  correctionPolicyVersion: z.number().int().positive(),
+  correctionPreset: CorrectionPresetSchema.nullable(),
+  quality: TransitionPreviewQualitySchema,
+  verifiedAt: z.string().datetime(),
+});
+
 export const ExecutionReportSchema = z.strictObject({
   schemaVersion: z.literal(1),
   executionVersion: z.number().int().positive(),
@@ -224,6 +267,10 @@ export const RenderCandidateSchema = z.strictObject({
   outputPath: z.string().trim().min(1).max(1_000),
   debugPaths: z.array(z.string().trim().min(1).max(1_000)).max(10),
   previewPaths: z.array(z.string().trim().min(1).max(1_000)).max(100),
+  // Historical candidates remain readable without rich preview evidence.
+  // Newly rendered Automatic candidates register one immutable artifact per
+  // resolved transition.
+  transitionPreviews: z.array(TransitionPreviewArtifactSchema).max(99).optional(),
   sizeBytes: z.number().int().positive(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   durationSec: z.number().positive(),
@@ -328,6 +375,12 @@ export type ExecutionReport = z.infer<typeof ExecutionReportSchema>;
 export type QualityReview = z.infer<typeof QualityReviewSchema>;
 export type RenderCandidate = z.infer<typeof RenderCandidateSchema>;
 export type ResolvedTransition = z.infer<typeof ResolvedTransitionSchema>;
+export type TransitionPreviewQuality = z.infer<
+  typeof TransitionPreviewQualitySchema
+>;
+export type TransitionPreviewArtifact = z.infer<
+  typeof TransitionPreviewArtifactSchema
+>;
 export type TransitionExecutionRequest = z.infer<
   typeof TransitionExecutionRequestSchema
 >;

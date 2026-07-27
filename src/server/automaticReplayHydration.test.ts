@@ -29,6 +29,13 @@ hydrateAutomaticTransitionReplay({
     outputPath: "workdir/resume-session/transition-1.mp3",
     actualFromExitSec: 12,
     actualToEntrySec: 4,
+    previewEvidence: {
+      sizeBytes: 4096,
+      sha256: "a".repeat(64),
+      durationSec: 5,
+      quality: { technicallyValid: true },
+      verifiedAt: "2026-07-26T00:00:00.000Z",
+    },
   },
 });
 assert.deepEqual(session.executionResults[1]["transition-1"], {
@@ -37,6 +44,13 @@ assert.deepEqual(session.executionResults[1]["transition-1"], {
   actualFromExitSec: 12,
   actualToEntrySec: 4,
   previewPath: "workdir/resume-session/transition-1.mp3",
+  previewEvidence: {
+    sizeBytes: 4096,
+    sha256: "a".repeat(64),
+    durationSec: 5,
+    quality: { technicallyValid: true },
+    verifiedAt: "2026-07-26T00:00:00.000Z",
+  },
   error: null,
 });
 assert.deepEqual(session.registeredFiles, [

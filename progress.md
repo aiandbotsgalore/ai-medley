@@ -687,6 +687,26 @@
   `npm test` suite twice, including synthetic modulation, legacy fallbacks,
   request-size audit, and release-route contract. Largest provider request
   remains 14,361 bytes / 4,779 estimated tokens.
+- Phase 3 schema and route tracing began. The existing canonical preview render,
+  FFmpeg probe, transition execution record, immutable candidate manifest,
+  Candidate Review projection, and registered audio route are the extension
+  points. No duplicate renderer or per-transition cloud request is required.
+- Added the strict preview artifact/quality schemas and a bounded local PCM
+  evaluator for clipping, silence/gaps, seam energy, loudness change, spectral
+  shock, rhythmic discontinuity, source-vocal overlap evidence, and timing
+  drift. Its focused tests and TypeScript check pass.
+- Phase 3 complete: Automatic previews are decoded before publication, hashed,
+  registered against the candidate plan and exact transition, replay-hydrated,
+  integrity-checked before targeted review or playback, and exposed as
+  candidate-scoped audio controls with honest advisory evidence.
+- Phase 3 verification passed focused schema, PCM/FFmpeg, replay, manifest,
+  projection, review-prompt, release-route, TypeScript, whitespace, and the
+  complete `npm test` suite. The existing `module.register()` deprecation
+  warning remains non-blocking; no test failed.
+- The isolated synthetic server acceptance also passed every new Phase 3
+  assertion before its unrelated live OpenRouter review step returned 402 for
+  insufficient minimum balance. That provider-only gate remains outstanding;
+  no paid call or credential change was attempted.
 - Created the active staged plan and began Phase 0 contract tracing.
 - Located the analyzer, persistence contract, design scoring, AI Best Mix
   curation, and route/operator contracts.

@@ -17,6 +17,16 @@ const candidatePath = path.join(sessionDir, "candidate-001.mp3");
 const candidateBytes = Buffer.from("synthetic candidate bytes");
 fs.writeFileSync(candidatePath, candidateBytes);
 const sha256 = crypto.createHash("sha256").update(candidateBytes).digest("hex");
+const transitionPreviewPath = path.join(
+  sessionDir,
+  "transition-exec-001-track-a_to_track-b.mp3",
+);
+const transitionPreviewBytes = Buffer.from("synthetic transition preview bytes");
+fs.writeFileSync(transitionPreviewPath, transitionPreviewBytes);
+const transitionPreviewSha256 = crypto
+  .createHash("sha256")
+  .update(transitionPreviewBytes)
+  .digest("hex");
 const now = "2026-07-14T12:00:00.000Z";
 
 const state: AutomaticSessionStateV1 = {
@@ -50,9 +60,68 @@ const manifest: CandidateManifest = {
     parentCandidateId: null,
     arrangementVersion: 1,
     executionVersion: 1,
+    planHash: "c".repeat(64),
+    resolvedTransitions: [{
+      transitionId: "transition-1",
+      fromTrackId: "track-a",
+      fromSectionId: "track-a-section-1",
+      toTrackId: "track-b",
+      toSectionId: "track-b-section-1",
+      fromExitSec: 30,
+      toEntrySec: 4,
+      duration: 4,
+      style: "smooth_blend",
+      beatAlign: true,
+      notes: "",
+      actualFromExitSec: 30,
+      actualToEntrySec: 4,
+      durationUsed: 4,
+      outputPath: transitionPreviewPath,
+      executionVersion: 1,
+    }],
     outputPath: candidatePath,
     debugPaths: [],
-    previewPaths: [],
+    previewPaths: [transitionPreviewPath],
+    transitionPreviews: [{
+      schemaVersion: 1,
+      transitionId: "transition-1",
+      fromTrackId: "track-a",
+      fromSectionId: "track-a-section-1",
+      toTrackId: "track-b",
+      toSectionId: "track-b-section-1",
+      planHash: "c".repeat(64),
+      outputPath: transitionPreviewPath,
+      sizeBytes: transitionPreviewBytes.length,
+      sha256: transitionPreviewSha256,
+      durationSec: 4,
+      actualFromExitSec: 30,
+      actualToEntrySec: 4,
+      durationUsed: 4,
+      correctionPolicyVersion: 1,
+      correctionPreset: null,
+      quality: {
+        policyVersion: 1,
+        analysisVersion: "transition-preview-quality-v1",
+        technicallyValid: true,
+        hardFailures: [],
+        warnings: ["Listen for a possible tonal change."],
+        sampleRateHz: 48_000,
+        channels: 2,
+        peakDbfs: -2,
+        clippingRatio: 0,
+        silenceRatio: 0,
+        longestSilenceSec: 0,
+        seamEnergyDip: 0.1,
+        loudnessJumpDb: 1,
+        spectralShock: 0.2,
+        rhythmDiscontinuity: null,
+        vocalCollisionRisk: null,
+        vocalCollisionConfidence: 0,
+        plannedTimingDeltaSec: 0,
+        measuredAt: now,
+      },
+      verifiedAt: now,
+    }],
     sizeBytes: candidateBytes.length,
     sha256,
     durationSec: 120,
@@ -119,6 +188,15 @@ assert.equal(review.maximumCandidates, 3);
 assert.equal(review.candidates[0].reviewSummary, "The second transition is abrupt.");
 assert.equal(review.candidates[0].actions.includes("approve_candidate"), true);
 assert.equal(review.candidates[0].audioIntegrityVerified, true);
+assert.equal(review.candidates[0].transitionPreviews.length, 1);
+assert.equal(
+  review.candidates[0].transitionPreviews[0].audioIntegrityVerified,
+  true,
+);
+assert.match(
+  review.candidates[0].transitionPreviews[0].audioUrl,
+  /previews\/transition-1\/audio$/,
+);
 assert.equal(review.final, null);
 
 const aiRecommended = buildCandidateReviewProjection({
@@ -149,6 +227,25 @@ assert.equal(unavailable.candidates[0].audioIntegrityVerified, false);
 assert.equal(unavailable.candidates[0].actions.includes("play_candidate"), false);
 assert.equal(unavailable.candidates[0].actions.includes("approve_candidate"), false);
 fs.writeFileSync(candidatePath, candidateBytes);
+
+fs.appendFileSync(transitionPreviewPath, "tampered");
+const unavailablePreview = buildCandidateReviewProjection({
+  workDir: root,
+  state,
+  manifest,
+  journal: null,
+});
+assert.equal(
+  unavailablePreview.candidates[0].transitionPreviews[0]
+    .audioIntegrityVerified,
+  false,
+);
+assert.equal(
+  unavailablePreview.candidates[0].audioIntegrityVerified,
+  true,
+  "A preserved candidate remains playable when only its audition clip is unavailable",
+);
+fs.writeFileSync(transitionPreviewPath, transitionPreviewBytes);
 
 const finalPath = path.join(sessionDir, "medley_final.mp3");
 fs.copyFileSync(candidatePath, finalPath);

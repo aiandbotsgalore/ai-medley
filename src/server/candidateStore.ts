@@ -102,6 +102,64 @@ export function validateCandidateManifestSemantics(
     if (candidate.parentCandidateId === candidate.candidateId) {
       throw new Error("Candidate cannot be its own parent");
     }
+    if (candidate.transitionPreviews !== undefined) {
+      if (!candidate.planHash) {
+        throw new Error(
+          `Candidate ${candidate.candidateId} has transition previews without a plan hash`,
+        );
+      }
+      const resolvedTransitions = candidate.resolvedTransitions ?? [];
+      if (candidate.transitionPreviews.length !== resolvedTransitions.length) {
+        throw new Error(
+          `Candidate ${candidate.candidateId} does not register exactly one preview per resolved transition`,
+        );
+      }
+      const previewIds = new Set<string>();
+      const registeredPreviewPaths = new Set(
+        candidate.previewPaths.map((previewPath) => path.resolve(previewPath)),
+      );
+      if (
+        registeredPreviewPaths.size !== candidate.transitionPreviews.length
+      ) {
+        throw new Error(
+          `Candidate ${candidate.candidateId} preview path registration does not match its preview artifacts`,
+        );
+      }
+      for (const preview of candidate.transitionPreviews) {
+        if (previewIds.has(preview.transitionId)) {
+          throw new Error(
+            `Candidate ${candidate.candidateId} has a duplicate transition preview`,
+          );
+        }
+        previewIds.add(preview.transitionId);
+        const transition = resolvedTransitions.find(
+          (item) => item.transitionId === preview.transitionId,
+        );
+        if (
+          !transition ||
+          preview.planHash !== candidate.planHash ||
+          preview.fromTrackId !== transition.fromTrackId ||
+          preview.fromSectionId !== transition.fromSectionId ||
+          preview.toTrackId !== transition.toTrackId ||
+          preview.toSectionId !== transition.toSectionId ||
+          preview.actualFromExitSec !== transition.actualFromExitSec ||
+          preview.actualToEntrySec !== transition.actualToEntrySec ||
+          preview.durationUsed !== transition.durationUsed ||
+          path.resolve(preview.outputPath) !==
+            path.resolve(transition.outputPath ?? "") ||
+          !registeredPreviewPaths.has(path.resolve(preview.outputPath))
+        ) {
+          throw new Error(
+            `Candidate ${candidate.candidateId} transition preview does not match its resolved transition`,
+          );
+        }
+        if (!preview.quality.technicallyValid) {
+          throw new Error(
+            `Candidate ${candidate.candidateId} contains a technically invalid transition preview`,
+          );
+        }
+      }
+    }
   }
   if (
     manifest.selectedCandidateId &&
@@ -343,6 +401,30 @@ export function registerCandidate(
   candidate: RenderCandidate,
   workflowMode?: "automatic" | "legacy",
 ) {
+  for (const preview of candidate.transitionPreviews ?? []) {
+    const previewPath = assertRegisteredSafeFile(
+      workDir,
+      sessionId,
+      preview.outputPath,
+      candidate.previewPaths,
+    );
+    if (!fs.existsSync(previewPath)) {
+      throw new Error(
+        `Transition preview ${preview.transitionId} is missing during candidate registration`,
+      );
+    }
+    const stat = fs.lstatSync(previewPath);
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.size !== preview.sizeBytes ||
+      sha256File(previewPath) !== preview.sha256
+    ) {
+      throw new Error(
+        `Transition preview ${preview.transitionId} failed integrity validation`,
+      );
+    }
+  }
   const manifest = readCandidateManifest(workDir, sessionId);
   if (
     manifest.candidates.some((item) => item.candidateId === candidate.candidateId)

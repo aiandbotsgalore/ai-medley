@@ -296,6 +296,11 @@ try {
   });
   assert.equal(transitionExecution.idempotent, false);
   assert.equal(fs.existsSync(transitionExecution.outputPath), true);
+  assert.match(transitionExecution.previewEvidence.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(
+    transitionExecution.previewEvidence.quality.technicallyValid,
+    true,
+  );
   const repeatedTransitionExecution = await jsonRequest("/api/apply-transition", {
     method: "POST",
     headers: {
@@ -340,6 +345,11 @@ try {
   assert.equal(render.candidate.candidateId, "candidate-001");
   assert.equal(render.manifest.candidates.length, 1);
   assert.match(render.candidate.planHash, /^[a-f0-9]{64}$/);
+  assert.equal(render.candidate.transitionPreviews.length, 1);
+  assert.equal(
+    render.candidate.transitionPreviews[0].planHash,
+    render.candidate.planHash,
+  );
   assert.equal(fs.existsSync(render.candidate.outputPath), true);
   const repeatedRender = await jsonRequest("/api/render-review-candidate", {
     method: "POST",
@@ -357,9 +367,20 @@ try {
   assert.equal(candidateRange.headers.get("accept-ranges"), "bytes");
   assert.match(candidateRange.headers.get("content-range") ?? "", /^bytes 0-31\//);
   assert.equal((await candidateRange.arrayBuffer()).byteLength, 32);
+  const transitionRange = await fetch(
+    `${baseUrl}/api/session/${sessionId}/candidates/${render.candidate.candidateId}/previews/${transition.transitionId}/audio`,
+    { headers: { Range: "bytes=0-31" } },
+  );
+  assert.equal(transitionRange.status, 206);
+  assert.equal((await transitionRange.arrayBuffer()).byteLength, 32);
   const renderedView = await jsonRequest(`/api/session/${sessionId}/state`);
   assert.equal(renderedView.review.candidateCount, 1);
   assert.equal(renderedView.review.candidates[0].audioUrl.includes("candidate-001"), true);
+  assert.equal(
+    renderedView.review.candidates[0].transitionPreviews[0]
+      .audioIntegrityVerified,
+    true,
+  );
   const reviewableAfterFirstDraft = await jsonRequest("/api/sessions/reviewable");
   assert.equal(reviewableAfterFirstDraft.sessions[0].sessionId, sessionId);
   assert.equal(reviewableAfterFirstDraft.sessions[0].candidateCount, 1);

@@ -61,6 +61,19 @@ const transitions = [{
   toTrackId: "track-b",
   style: "smooth_blend",
   allowedCorrectionPresets: ["longer_crossfade" as const],
+  previewFacts: {
+    warnings: ["Possible vocal overlap."],
+    peakDbfs: -2,
+    clippingRatio: 0,
+    silenceRatio: 0,
+    seamEnergyDip: 0.1,
+    loudnessJumpDb: 1,
+    spectralShock: 0.2,
+    rhythmDiscontinuity: null,
+    vocalCollisionRisk: 0.6,
+    vocalCollisionConfidence: 0.7,
+    plannedTimingDeltaSec: 0,
+  },
 }];
 
 const decision = await reviewCandidateAudioWithGemini({
@@ -77,6 +90,7 @@ assert.deepEqual(uploaded, ["files/candidate-001.mp3"]);
 assert.deepEqual(deleted, ["files/candidate-001.mp3"]);
 assert.equal(generatedRequest.model, "gemini-test");
 assert.match(generatedRequest.contents[0].parts[0].text, /Never invent timestamps/);
+assert.match(generatedRequest.contents[0].parts[0].text, /Possible vocal overlap/);
 
 const review = toQualityReviewFromAudioDecision({ candidate, decision, model: "gemini-test" });
 assert.equal(review.reviewSource, "gemini_audio");

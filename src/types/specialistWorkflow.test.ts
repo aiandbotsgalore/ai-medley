@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   ArrangementPlanSchema,
   ProjectBriefSchema,
+  TransitionPreviewArtifactSchema,
   TransitionExecutionRequestSchema,
   chooseBestCandidate,
   estimateArrangementDurationSec,
@@ -468,6 +469,56 @@ const candidate = (
   warnings: [],
   createdAt: new Date(version * 1000).toISOString(),
 });
+
+const previewArtifact = TransitionPreviewArtifactSchema.parse({
+  schemaVersion: 1,
+  transitionId: "transition-1",
+  fromTrackId: "a",
+  fromSectionId: "a-1",
+  toTrackId: "b",
+  toSectionId: "b-1",
+  planHash: "b".repeat(64),
+  outputPath: "transition-exec-001-a_to_b.mp3",
+  sizeBytes: 4096,
+  sha256: "c".repeat(64),
+  durationSec: 4,
+  actualFromExitSec: 40,
+  actualToEntrySec: 8,
+  durationUsed: 4,
+  correctionPolicyVersion: 1,
+  correctionPreset: null,
+  quality: {
+    policyVersion: 1,
+    analysisVersion: "transition-preview-quality-v1",
+    technicallyValid: true,
+    hardFailures: [],
+    warnings: [],
+    sampleRateHz: 48_000,
+    channels: 2,
+    peakDbfs: -2,
+    clippingRatio: 0,
+    silenceRatio: 0,
+    longestSilenceSec: 0,
+    seamEnergyDip: 0.1,
+    loudnessJumpDb: 1,
+    spectralShock: 0.1,
+    rhythmDiscontinuity: null,
+    vocalCollisionRisk: null,
+    vocalCollisionConfidence: 0,
+    plannedTimingDeltaSec: 0,
+    measuredAt: "2026-07-26T00:00:00.000Z",
+  },
+  verifiedAt: "2026-07-26T00:00:00.000Z",
+});
+assert.equal(previewArtifact.transitionId, "transition-1");
+assert.throws(
+  () =>
+    TransitionPreviewArtifactSchema.parse({
+      ...previewArtifact,
+      sha256: "not-a-hash",
+    }),
+  /invalid/i,
+);
 assert.equal(
   chooseBestCandidate([candidate(1, 90), candidate(2, 80, true)])
     ?.candidateVersion,

@@ -23,6 +23,35 @@
 - Installed `essentia.js` exposes `ChordsDetection`, `ChordsDetectionBeats`,
   `HPCP`, `Key`, `KeyExtractor`, and `TonalExtractor`, so bounded local
   time-varying tonal analysis is feasible without adding a cloud dependency.
+- Phase 3 will extend the canonical transition renderer already used by the
+  runtime. It currently verifies preview format, sample rate, channels,
+  duration, and minimum size, then records only a path and actual timings.
+  Candidate manifests preserve `previewPaths`, but not preview hashes,
+  transition identity, seam-quality evidence, or restart-safe playable-preview
+  metadata.
+- Candidate audio already crosses a registered-path allowlist. Transition
+  playback should use the same trust boundary: a strict preview artifact in the
+  immutable candidate record, path/hash validation when served, and a
+  candidate-scoped URL rather than an arbitrary filesystem path.
+- Phase 3 now registers one strict preview artifact per resolved transition
+  with candidate plan hash, exact transition identity/timing, SHA-256, byte
+  size, duration, correction-policy version, correction preset, and local
+  quality evidence. Registration and playback both fail closed on path,
+  identity, size, or hash disagreement.
+- Rendered preview analysis fully decodes bounded 48 kHz stereo PCM and reports
+  clipping, silence/gaps, seam-energy dip, loudness jump, spectral shock,
+  rhythmic discontinuity, exact-timing drift, and confidence-rated source-vocal
+  overlap. Only decode/duration/non-finite/sustained-clipping/almost-silent
+  faults block rendering; musical proxies remain advisory.
+- Whole-mix review remains the primary cloud listening pass. Bounded targeted
+  review can receive at most three registered clips plus their registered local
+  facts and offered correction presets; it still cannot invent timestamps,
+  sections, commands, or arbitrary corrections.
+- The isolated synthetic server workflow passed the new preview render,
+  manifest evidence, integrity, range response, and Candidate Review assertions.
+  Its later pre-existing live OpenRouter audio-review call returned 402 because
+  OpenRouter requires at least $0.50 account balance even for the selected
+  catalog-listed `:free` audio model. No credential or balance change was made.
 
 ## 2026-07-26 — Phase 2 time-varying harmony and structure
 

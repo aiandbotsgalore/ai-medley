@@ -1,7 +1,7 @@
 # Medley Intelligence Upgrade Plan
 
-Status: active — phrase/vocal and harmonic/structural stages complete;
-transition audition is next
+Status: active — phrase/vocal, harmonic/structural, and transition-audition
+stages complete; global planning and diversity are next
 
 ## Goal
 
@@ -47,10 +47,13 @@ The implementation remains local-first:
 
 ### Phase 3 — Transition audition
 
-- Render registered short previews only.
-- Score seam energy, clipping, rhythm continuity, spectral shock, and vocal
-  collision from the rendered preview.
-- Feed only registered preview facts into bounded selection/correction.
+- [x] Render and serve registered short previews only.
+- [x] Score seam energy, clipping, gaps, loudness change, rhythm continuity,
+  spectral shock, vocal-collision evidence, and planned-versus-actual timing.
+- [x] Preserve preview identity, hash, duration, policy version, and evidence
+  across restart; reject altered or unregistered clips.
+- [x] Feed only registered preview facts into bounded selection/correction and
+  expose every verified clip in Candidate Review.
 
 ### Phase 4 — Global planning and diversity
 

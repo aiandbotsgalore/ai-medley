@@ -7,8 +7,17 @@ import {
   type RenderCandidate,
   type ResolvedTransition,
   type SpecialistContext,
+  type TransitionPreviewQuality,
   type TransitionExecutionRequest,
 } from "../types/specialistWorkflow";
+
+export type ServerTransitionPreviewEvidence = {
+  sizeBytes: number;
+  sha256: string;
+  durationSec: number;
+  quality: TransitionPreviewQuality;
+  verifiedAt: string;
+};
 
 export type ServerTransitionExecutionRecord = {
   request: TransitionExecutionRequest | unknown;
@@ -16,6 +25,9 @@ export type ServerTransitionExecutionRecord = {
   actualFromExitSec: number | null;
   actualToEntrySec: number | null;
   previewPath: string | null;
+  // Optional for restart compatibility with transition executions completed
+  // before registered preview evidence was introduced.
+  previewEvidence?: ServerTransitionPreviewEvidence | null;
   error: string | null;
 };
 

@@ -102,7 +102,7 @@ The remaining constrained provider decisions use the fixed roster:
 
 The whole-mix approval has no silent model fallback. Provider text requests are rejected before network access above 100 KiB or 24,000 estimated input tokens, with a 16,000-token regression target. OpenRouter text responses are explicitly limited to 8,192 tokens in both the client request and server proxy so the provider never reserves a model's much larger theoretical output window for a compact arrangement artifact. One bounded transport retry handles HTTP 429 or 503 and may honor at most 60 seconds of `Retry-After`.
 
-After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
+After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Each new Automatic preview is fully decoded and registered with its transition identity, plan hash, actual timing, byte size, SHA-256, duration, correction-policy version, and bounded local seam metrics. Only those verified clips and facts can enter targeted review. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
 
 Automatic v4 renders an initial candidate and requests one distinct,
 constrained arrangement option for side-by-side human comparison after it
@@ -155,6 +155,8 @@ was interrupted. It is also restored automatically on startup. The screen:
   changes from its parent;
 - provides one shared range-capable audio player for A/B switching so drafts
   cannot play over each other;
+- provides candidate-scoped players for every verified transition clip, with
+  advisory gap, peak, tonal-change, rhythm, vocal-overlap, and timing evidence;
 - keeps invalid or tampered drafts visible while disabling playback or final
   approval when integrity cannot be verified;
 - labels AI approval as a recommendation only and requires an append-only human
