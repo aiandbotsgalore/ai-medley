@@ -89,6 +89,7 @@ import {
   OpenRouterPreflightError,
   runOpenRouterPreflight,
 } from "./src/server/openRouterPreflight";
+import { applyOpenRouterRequestPolicy } from "./src/server/openRouterRequestPolicy";
 import {
   applyCandidateReview,
   applyCandidateHumanReview,
@@ -133,16 +134,19 @@ import {
 import {
   DETERMINISTIC_DESIGN_ALGORITHM_VERSION,
   TRANSITION_SCORING_POLICY_VERSION,
+  calculateAutomaticTransitionBudget,
   canonicalSha256,
   createDesignSnapshotV4,
 } from "./src/server/automaticDesignV4";
 import {
+  readArrangementVersionV1,
   readDesignSnapshotV4,
   writeArrangementVersionV1,
   writeDesignSnapshotV4,
 } from "./src/server/automaticSessionArtifacts";
 import {
   cancelAutomaticSessionState,
+  readAutomaticIdempotencyResponse,
   readAutomaticIdempotencyResult,
   readAutomaticSessionState,
   replayAutomaticSessionIdempotent,
@@ -151,8 +155,14 @@ import {
 } from "./src/server/automaticSessionState";
 import {
   isRecoveredCandidateCompatibleWithExecution,
+  resolveTransitionPreviewWindow,
   sanitizeResolvedTransitionsForManifest,
 } from "./src/server/transitionResolution";
+import {
+  hydrateAutomaticArrangementReplay,
+  hydrateAutomaticProjectBriefReplay,
+  hydrateAutomaticTransitionReplay,
+} from "./src/server/automaticReplayHydration";
 import {
   buildCanonicalAcrossfade,
   getTransitionStyleConfig,
@@ -1361,6 +1371,14 @@ app.post(
   async (req, res) => {
     if (!openrouterApiKey)
       return res.status(503).json({ error: "Server OpenRouter credential is unavailable" });
+    let boundedRequestBody: string;
+    try {
+      boundedRequestBody = applyOpenRouterRequestPolicy(String(req.body || ""));
+    } catch (error: any) {
+      return res.status(400).json({
+        error: String(error?.message || "Invalid OpenRouter proxy request"),
+      });
+    }
     try {
       const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -1371,7 +1389,7 @@ app.post(
           "X-OpenRouter-Title": "AI Medley Architect",
           "X-OpenRouter-Metadata": "enabled",
         },
-        body: String(req.body || ""),
+        body: boundedRequestBody,
         signal: AbortSignal.timeout(120_000),
       });
       const body = await upstream.text();
@@ -1904,6 +1922,54 @@ app.get("/api/checkpoint/:sessionId/compatibility", (req: any, res: any) => {
   }
 });
 
+app.get("/api/session/:sessionId/design-authority", (req: any, res: any) => {
+  try {
+    const sessionId = String(req.params.sessionId || "");
+    validateSessionId(sessionId);
+    const state = readAutomaticSessionState(workDir, sessionId);
+    const snapshot = readDesignSnapshotV4(workDir, sessionId);
+    if (!state || !snapshot || state.designHash !== snapshot.designHash) {
+      return res.status(409).json({
+        success: false,
+        error: "The pinned Automatic design authority is missing or inconsistent",
+      });
+    }
+    const committed = readAutomaticIdempotencyResponse<any>({
+      workDir,
+      sessionId,
+      operation: "session_creation",
+      key: `${sessionId}:session-creation`,
+    });
+    const design = committed?.design;
+    if (
+      committed?.success !== true ||
+      design?.schemaVersion !== "medley_design_v1" ||
+      !Array.isArray(design?.tracks) ||
+      !Array.isArray(design?.transitionMatrixSummary)
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "The committed Automatic design response is unavailable",
+      });
+    }
+    const committedTrackIds = new Set(
+      design.tracks.map((track: any) => String(track?.trackId || "")),
+    );
+    if (
+      snapshot.selectedTrackIds.length !== committedTrackIds.size ||
+      snapshot.selectedTrackIds.some((trackId) => !committedTrackIds.has(trackId))
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "The committed Automatic design does not match the pinned track selection",
+      });
+    }
+    return res.json({ success: true, design });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 app.delete("/api/checkpoint/:sessionId", (req: any, res: any) => {
   try {
     validateSessionId(req.params.sessionId);
@@ -2403,10 +2469,11 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
     return res.status(413).json({ error: error.message });
   }
 
+  const maximumTransitions = calculateAutomaticTransitionBudget(tracks.length);
   const design = buildMedleyDesignPayload({
     tracks,
     userConstraints: userConstraints || {},
-    maxTransitions: 32,
+    maxTransitions: maximumTransitions,
     wisdom: getWisdom(),
   });
 
@@ -2447,7 +2514,7 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
             String(entry.localAnalysis?.analyzerVersion || "local-audio-analysis-v2"),
           ])),
           targetDurationSec: Math.max(1, Number(userConstraints?.targetDurationMinutes || 3) * 60),
-          maximumTransitions: 32,
+          maximumTransitions,
           workflowConstraints: {
             selectedTracksOnly: true,
             crossfadeDurationSeconds: Number(userConstraints?.crossfadeDurationSeconds || 0),
@@ -2599,29 +2666,39 @@ app.post("/api/session/project-brief", async (req, res) => {
       req.get("Idempotency-Key") || req.body?.idempotencyKey || "",
     ).trim();
     return await withSessionLock(sessionId, async () => {
+      const hydrateProjectBrief = () => {
+        let parsed = ProjectBriefSchema.parse(brief);
+        if (parsed.projectId !== sessionId) {
+          throw new Error("projectId must match sessionId");
+        }
+        const specialistContext = buildSpecialistContext(sessionId);
+        parsed = bindLegacyProjectBriefAuthority(parsed, specialistContext);
+        const contextualErrors = validateProjectBriefContext(
+          parsed,
+          specialistContext,
+        );
+        if (contextualErrors.length) {
+          throw new Error(contextualErrors.join("; "));
+        }
+        if (!sessions[sessionId]) {
+          sessions[sessionId] = { status: "running", logs: [] };
+        }
+        const existingSessionTracks = getSessionTrackIntelligence(sessionId);
+        const trackIntelligence = selectSessionTrackIntelligence(
+          existingSessionTracks,
+          getCurrentTrackIntelligence(),
+          parsed.recommendedOrderIds,
+        );
+        hydrateAutomaticProjectBriefReplay({
+          session: sessions[sessionId],
+          brief: parsed,
+          trackIntelligence,
+        });
+        return parsed;
+      };
       const execute = async () => {
-      let parsed = ProjectBriefSchema.parse(brief);
-      if (parsed.projectId !== sessionId) {
-        throw new Error("projectId must match sessionId");
-      }
-      const specialistContext = buildSpecialistContext(sessionId);
-      parsed = bindLegacyProjectBriefAuthority(parsed, specialistContext);
-      const contextualErrors = validateProjectBriefContext(parsed, specialistContext);
-      if (contextualErrors.length) {
-        throw new Error(contextualErrors.join("; "));
-      }
-      if (!sessions[sessionId])
-        sessions[sessionId] = { status: "running", logs: [] };
-      sessions[sessionId].projectBrief = parsed;
-      const existingSessionTracks = getSessionTrackIntelligence(sessionId);
-      sessions[sessionId].trackIntelligence = selectSessionTrackIntelligence(
-        existingSessionTracks,
-        getCurrentTrackIntelligence(),
-        parsed.recommendedOrderIds,
-      );
-      sessions[sessionId].workflowMode = "automatic";
-      sessions[sessionId].workflowStage = "arrangement";
-      return { success: true, brief: parsed };
+        const parsed = hydrateProjectBrief();
+        return { success: true, brief: parsed };
       };
       const automaticState = readAutomaticSessionState(workDir, sessionId);
       const replay = idempotencyKey && automaticState
@@ -2642,6 +2719,9 @@ app.post("/api/session/project-brief", async (req, res) => {
               execute,
             })
           : { replayed: false, result: await execute() };
+      if (replay.replayed && !sessions[sessionId]?.projectBrief) {
+        hydrateProjectBrief();
+      }
       return res.json({ ...replay.result, idempotent: replay.replayed });
     });
   } catch (error: any) {
@@ -3083,7 +3163,10 @@ app.post("/api/session/prepare-comparison-option", async (req, res) => {
         if (state.state === "generating_options") {
           return { success: true, state, alreadyPreparing: true };
         }
-        if (state.state !== "musical_review") {
+        if (
+          state.state !== "musical_review" &&
+          state.state !== "technical_review"
+        ) {
           throw new Error(
             `A comparison option cannot be prepared while session state is ${state.state}`,
           );
@@ -3377,6 +3460,30 @@ app.post("/api/session/design-plan", async (req, res) => {
           execute,
         })
       : { replayed: false, result: await execute() };
+  if (replay.replayed && automaticState) {
+    if (!sessions[sessionId]) {
+      sessions[sessionId] = { status: "running", logs: [] };
+    }
+    if (!ArrangementPlanSchema.safeParse(sessions[sessionId].designPlan).success) {
+      const arrangementArtifact = readArrangementVersionV1(
+        workDir,
+        sessionId,
+        Number(plan.arrangementVersion),
+      );
+      if (
+        !arrangementArtifact ||
+        arrangementArtifact.designHash !== automaticState.designHash
+      ) {
+        throw new Error(
+          "The immutable arrangement artifact required for resume is missing or does not match the pinned design",
+        );
+      }
+      hydrateAutomaticArrangementReplay({
+        session: sessions[sessionId],
+        arrangement: arrangementArtifact.arrangement,
+      });
+    }
+  }
   return res.json({ ...replay.result, idempotent: replay.replayed });
   });
   } catch (error: any) {
@@ -3555,11 +3662,21 @@ app.post("/api/apply-transition", async (req, res) => {
         ) || null;
     }
 
-    // Determine base cut points from design plan or defaults
-    let fromStart = plannedTransition?.fromExitSec
-      ? Math.max(0, plannedTransition.fromExitSec - transitionDuration)
-      : 0;
-    let toStart = plannedTransition?.toEntrySec || 0;
+    const fromPath = fromEntry.path;
+    const toPath = toEntry.path;
+    const [fromSourceDurationSec, toSourceDurationSec] = await Promise.all([
+      queryTrackDuration(fromPath),
+      queryTrackDuration(toPath),
+    ]);
+    const previewWindow = resolveTransitionPreviewWindow({
+      fromExitSec: plannedTransition?.fromExitSec ?? transitionDuration,
+      toEntrySec: plannedTransition?.toEntrySec ?? 0,
+      durationSec: transitionDuration,
+      fromSourceDurationSec,
+      toSourceDurationSec,
+    });
+    let fromStart = previewWindow.fromStartSec;
+    let toStart = previewWindow.toStartSec;
 
     // === Beat Snapping (if requested and we have beat data) ===
     let beatSnapNotes = "";
@@ -3577,7 +3694,11 @@ app.post("/api/apply-transition", async (req, res) => {
           fromStart + transitionDuration,
           fromBeatsArray,
         );
-        if (snap.distance < 0.25) {
+        if (
+          snap.distance < 0.25 &&
+          snap.snappedTime >= transitionDuration &&
+          snap.snappedTime <= previewWindow.maxSafeFromExitSec
+        ) {
           // only snap if reasonably close
           fromStart = snap.snappedTime - transitionDuration;
           beatSnapNotes += ` Snapped exit to nearest beat (offset ${snap.distance.toFixed(3)}s).`;
@@ -3587,7 +3708,11 @@ app.post("/api/apply-transition", async (req, res) => {
       const toBeatsArray = Array.isArray(toBeats) ? toBeats : [];
       if (toBeatsArray.length > 0) {
         const snap = snapToNearestBeat(toStart, toBeatsArray);
-        if (snap.distance < 0.25) {
+        if (
+          snap.distance < 0.25 &&
+          snap.snappedTime >= 0 &&
+          snap.snappedTime <= previewWindow.maxSafeToStartSec
+        ) {
           toStart = snap.snappedTime;
           beatSnapNotes += ` Snapped entry to nearest beat (offset ${snap.distance.toFixed(3)}s).`;
         }
@@ -3599,9 +3724,6 @@ app.post("/api/apply-transition", async (req, res) => {
     const curve1 = styleConfig.curve1;
     const curve2 = styleConfig.curve2;
     const extraFilters = styleConfig.postJoinFilters;
-
-    const fromPath = fromEntry.path;
-    const toPath = toEntry.path;
 
     const actualFromExit = fromStart + transitionDuration;
     const actualToEntry = toStart;
@@ -3858,6 +3980,31 @@ app.post("/api/apply-transition", async (req, res) => {
                   execute,
                 })
               : { replayed: false, result: await execute() };
+          if (
+            replay.replayed &&
+            automaticState &&
+            replay.result?.success === true &&
+            transitionId
+          ) {
+            const replayRequest = TransitionExecutionRequestSchema.parse({
+              transitionId,
+              fromTrackId,
+              fromSectionId,
+              toTrackId,
+              toSectionId,
+              style,
+              duration,
+              beatAlign,
+              notes,
+            });
+            hydrateAutomaticTransitionReplay({
+              session: sessions[sessionId],
+              executionVersion: Number(executionVersion) || 1,
+              transitionId,
+              request: replayRequest,
+              result: replay.result,
+            });
+          }
           return { ...replay.result, idempotent: replay.replayed };
         })
       : await execute();

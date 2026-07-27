@@ -1,8 +1,19 @@
 import crypto from "node:crypto";
 import type { DesignSnapshotV4 } from "../types/automaticWorkflowV4";
 
-export const DETERMINISTIC_DESIGN_ALGORITHM_VERSION = "automatic-v4-design-1";
+export const DETERMINISTIC_DESIGN_ALGORITHM_VERSION = "automatic-v4-design-2";
 export const TRANSITION_SCORING_POLICY_VERSION = "local-transition-score-1";
+
+/**
+ * Local transition analysis currently retains at most five section-pair
+ * candidates for each ordered track pair. Preserve all five choices along at
+ * least one complete route so target-duration planning is not forced to work
+ * from a score-only subset that cannot meet the requested timeline.
+ */
+export function calculateAutomaticTransitionBudget(trackCount: number) {
+  const normalizedTrackCount = Math.max(0, Math.min(25, Math.floor(trackCount)));
+  return Math.max(32, Math.max(0, normalizedTrackCount - 1) * 5);
+}
 
 type CanonicalValue = null | boolean | number | string | CanonicalValue[] | {
   [key: string]: CanonicalValue;

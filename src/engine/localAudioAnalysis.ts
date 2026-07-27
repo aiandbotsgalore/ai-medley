@@ -49,6 +49,18 @@ export interface LocalAnalysisV2 {
     }>;
     warnings: string[];
   };
+  phraseGrid: {
+    meterBeats: 4;
+    phraseBars: 4;
+    confidence: number;
+    boundaries: Array<{
+      timeSec: number;
+      barIndex: number;
+      phraseIndex: number;
+      confidence: number;
+    }>;
+    warnings: string[];
+  };
   onsets: {
     times: number[];
     strongTimes: number[];
@@ -60,6 +72,18 @@ export interface LocalAnalysisV2 {
       strongCount: number;
     }>;
     confidence: number;
+    warnings: string[];
+  };
+  vocalActivity: {
+    method: "local_voice_band_heuristic_v1";
+    confidence: number;
+    windows: Array<{
+      startSec: number;
+      endSec: number;
+      presenceProbability: number;
+      confidence: number;
+      state: "likely_vocal" | "likely_instrumental" | "unknown";
+    }>;
     warnings: string[];
   };
   spectral: {
@@ -112,11 +136,19 @@ export interface LocalAnalysisV2 {
       | "finale_candidate"
       | "clean_exit_candidate"
       | "beat_aligned_candidate"
+      | "phrase_aligned_candidate"
+      | "instrumental_transition_candidate"
     >;
     confidence: number;
     reason: string;
     beatAligned: boolean;
     nearestBeatSec: number | null;
+    phraseAligned: boolean;
+    nearestPhraseBoundarySec: number | null;
+    phraseBoundaryConfidence: number;
+    vocalPresenceProbability: number;
+    vocalConfidence: number;
+    vocalState: "likely_vocal" | "likely_instrumental" | "unknown";
     energy: number;
     spectralBrightness: number;
     onsetDensity: number;
@@ -452,6 +484,41 @@ function spectralStats(magnitudes: number[], sampleRate: number) {
   return { centroid, rolloff, flatness };
 }
 
+function bandEnergyRatio(
+  magnitudes: number[],
+  sampleRate: number,
+  minimumHz: number,
+  maximumHz: number,
+) {
+  const binHz = sampleRate / 2 / Math.max(1, magnitudes.length);
+  const total = magnitudes.reduce((sum, value) => sum + value, 0) || 1e-12;
+  const band = magnitudes.reduce((sum, value, index) => {
+    const frequency = index * binHz;
+    return frequency >= minimumHz && frequency <= maximumHz
+      ? sum + value
+      : sum;
+  }, 0);
+  return clamp01(band / total);
+}
+
+function harmonicRichness(magnitudes: number[], sampleRate: number) {
+  const binHz = sampleRate / 2 / Math.max(1, magnitudes.length);
+  const peak = Math.max(...magnitudes, 1e-12);
+  let localPeaks = 0;
+  for (let index = 2; index < magnitudes.length - 2; index++) {
+    const frequency = index * binHz;
+    if (frequency < 180 || frequency > 4200) continue;
+    if (
+      magnitudes[index] >= peak * 0.055 &&
+      magnitudes[index] > magnitudes[index - 1] &&
+      magnitudes[index] >= magnitudes[index + 1]
+    ) {
+      localPeaks += 1;
+    }
+  }
+  return clamp01((localPeaks - 2) / 12);
+}
+
 function pitchClassForFrequency(freq: number) {
   if (freq < 80 || freq > 5000) return null;
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
@@ -465,6 +532,15 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
   const rolloffs: number[] = [];
   const flatnesses: number[] = [];
   const fluxes: number[] = [];
+  const frames: Array<{
+    startSec: number;
+    endSec: number;
+    rms: number;
+    centroidHz: number;
+    flatness: number;
+    voiceBandRatio: number;
+    harmonicRichness: number;
+  }> = [];
   const chroma = new Array(12).fill(0);
   let previous: number[] | null = null;
 
@@ -476,6 +552,25 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
     centroids.push(stats.centroid);
     rolloffs.push(stats.rolloff);
     flatnesses.push(stats.flatness);
+    frames.push({
+      startSec: round(offset / TARGET_SAMPLE_RATE, 3),
+      endSec: round(
+        Math.min(duration, (offset + hop) / TARGET_SAMPLE_RATE),
+        3,
+      ),
+      rms: round(
+        Math.sqrt(average(frame.map((sample) => sample * sample))),
+        5,
+      ),
+      centroidHz: round(stats.centroid, 1),
+      flatness: round(stats.flatness, 5),
+      voiceBandRatio: round(
+        bandEnergyRatio(magnitudes, TARGET_SAMPLE_RATE, 250, 4_000),
+      ),
+      harmonicRichness: round(
+        harmonicRichness(magnitudes, TARGET_SAMPLE_RATE),
+      ),
+    });
 
     const norm = magnitudes.map(
       (value) => value / (Math.max(...magnitudes) || 1),
@@ -523,6 +618,115 @@ function analyzeSpectral(raw: Float32Array, duration: number) {
     frameCount: centroids.length,
     confidence: duration > 0 && centroids.length >= 8 ? 0.72 : 0.25,
     fluxes,
+    frames,
+  };
+}
+
+function buildPhraseGrid(
+  beats: number[],
+  duration: number,
+  tempoConfidence: number,
+): LocalAnalysisV2["phraseGrid"] {
+  const meterBeats = 4 as const;
+  const phraseBars = 4 as const;
+  const phraseBeats = meterBeats * phraseBars;
+  const confidence = round(
+    beats.length >= phraseBeats
+      ? clamp01(tempoConfidence * 0.68)
+      : clamp01(tempoConfidence * 0.35),
+  );
+  const boundaries = beats
+    .filter((_beat, index) => index % phraseBeats === 0)
+    .map((timeSec, phraseIndex) => ({
+      timeSec: round(Math.max(0, Math.min(duration, timeSec)), 3),
+      barIndex: phraseIndex * phraseBars,
+      phraseIndex,
+      confidence,
+    }))
+    .filter(
+      (boundary, index, list) =>
+        boundary.timeSec <= duration &&
+        (index === 0 || boundary.timeSec > list[index - 1].timeSec),
+    )
+    .slice(0, 96);
+  return {
+    meterBeats,
+    phraseBars,
+    confidence,
+    boundaries,
+    warnings: [
+      "phrase_boundaries_are_inferred_from_tempo_grid",
+      "bar_phase_is_not_musicologically_confirmed",
+      confidence < 0.4 ? "phrase_grid_confidence_low" : "",
+    ].filter(Boolean),
+  };
+}
+
+function buildVocalActivity(
+  frames: ReturnType<typeof analyzeSpectral>["frames"],
+  duration: number,
+): LocalAnalysisV2["vocalActivity"] {
+  const windowSec = 4;
+  const windows: LocalAnalysisV2["vocalActivity"]["windows"] = [];
+  for (let startSec = 0; startSec < duration; startSec += windowSec) {
+    const endSec = Math.min(duration, startSec + windowSec);
+    const selected = frames.filter(
+      (frame) => frame.startSec < endSec && frame.endSec > startSec,
+    );
+    if (!selected.length) continue;
+    const frameProbabilities = selected.map((frame) => {
+      const audible = clamp01((frame.rms - 0.004) / 0.045);
+      const voiceBand = clamp01((frame.voiceBandRatio - 0.32) / 0.5);
+      const shapedFlatness = clamp01(
+        1 - Math.abs(frame.flatness - 0.12) / 0.16,
+      );
+      const voiceCentroid = clamp01(
+        1 - Math.abs(frame.centroidHz - 1_850) / 2_500,
+      );
+      return clamp01(
+        voiceBand * 0.3 +
+          frame.harmonicRichness * 0.28 +
+          shapedFlatness * 0.2 +
+          voiceCentroid * 0.12 +
+          audible * 0.1,
+      );
+    });
+    const presenceProbability = round(average(frameProbabilities));
+    const evidenceCoverage = clamp01(selected.length / (windowSec / SPECTRAL_HOP_SEC));
+    const averageRms = average(selected.map((frame) => frame.rms));
+    const confidence = round(
+      clamp01(
+        Math.min(
+          0.68,
+          evidenceCoverage * 0.38 +
+            clamp01(averageRms / 0.06) * 0.16 +
+            Math.abs(presenceProbability - 0.5) * 0.28,
+        ),
+      ),
+    );
+    const state =
+      confidence < 0.4 || (presenceProbability > 0.35 && presenceProbability < 0.62)
+        ? "unknown"
+        : presenceProbability >= 0.62
+          ? "likely_vocal"
+          : "likely_instrumental";
+    windows.push({
+      startSec: round(startSec, 3),
+      endSec: round(endSec, 3),
+      presenceProbability,
+      confidence,
+      state,
+    });
+  }
+  return {
+    method: "local_voice_band_heuristic_v1",
+    confidence: round(average(windows.map((window) => window.confidence))),
+    windows,
+    warnings: [
+      "vocal_presence_is_local_estimate_not_source_separation",
+      "lyrics_and_singer_identity_are_not_detected",
+      windows.length ? "" : "vocal_activity_unavailable",
+    ].filter(Boolean),
   };
 }
 
@@ -785,6 +989,8 @@ function buildSegments(input: {
   energySections: Array<{ start: number; end: number; energy: number }>;
   silence: Array<{ start?: number; end?: number; duration?: number }>;
   beats: number[];
+  phraseGrid: LocalAnalysisV2["phraseGrid"];
+  vocalActivity: LocalAnalysisV2["vocalActivity"];
   densityWindows: Array<{
     startSec: number;
     endSec: number;
@@ -798,6 +1004,8 @@ function buildSegments(input: {
     energySections,
     silence,
     beats,
+    phraseGrid,
+    vocalActivity,
     densityWindows,
     spectralBrightness,
   } = input;
@@ -814,6 +1022,31 @@ function buildSegments(input: {
     const startBeat = nearestBeat(startSec, beats);
     const endBeat = nearestBeat(endSec, beats);
     const beatAligned = startBeat.distance <= 0.12 || endBeat.distance <= 0.12;
+    const phraseTimes = phraseGrid.boundaries.map(
+      (boundary) => boundary.timeSec,
+    );
+    const startPhrase = nearestBeat(startSec, phraseTimes);
+    const endPhrase = nearestBeat(endSec, phraseTimes);
+    const nearestPhrase =
+      startPhrase.distance <= endPhrase.distance ? startPhrase : endPhrase;
+    const phraseAligned =
+      phraseGrid.confidence >= 0.35 && nearestPhrase.distance <= 0.35;
+    const vocalWindows = vocalActivity.windows.filter(
+      (window) => window.startSec < endSec && window.endSec > startSec,
+    );
+    const vocalPresenceProbability = round(
+      average(vocalWindows.map((window) => window.presenceProbability)),
+    );
+    const vocalConfidence = round(
+      average(vocalWindows.map((window) => window.confidence)),
+    );
+    const vocalState =
+      vocalConfidence < 0.4 ||
+      (vocalPresenceProbability > 0.35 && vocalPresenceProbability < 0.62)
+        ? "unknown"
+        : vocalPresenceProbability >= 0.62
+          ? "likely_vocal"
+          : "likely_instrumental";
     const density = average(
       densityWindows
         .filter(
@@ -822,31 +1055,50 @@ function buildSegments(input: {
         .map((window) => window.density),
     );
     const roundedStartSec = round(
-      startBeat.distance <= 0.18 && startBeat.time !== null
-        ? startBeat.time
-        : startSec,
+      startPhrase.distance <= 0.35 && startPhrase.time !== null
+        ? startPhrase.time
+        : startBeat.distance <= 0.18 && startBeat.time !== null
+          ? startBeat.time
+          : startSec,
       1,
     );
     const roundedEndSec = round(
-      endBeat.distance <= 0.18 && endBeat.time !== null
-        ? endBeat.time
-        : endSec,
+      endPhrase.distance <= 0.35 && endPhrase.time !== null
+        ? endPhrase.time
+        : endBeat.distance <= 0.18 && endBeat.time !== null
+          ? endBeat.time
+          : endSec,
       1,
     );
+    const enrichedLabels = [
+      ...labels,
+      ...(beatAligned ? (["beat_aligned_candidate"] as const) : []),
+      ...(phraseAligned ? (["phrase_aligned_candidate"] as const) : []),
+      ...(vocalState === "likely_instrumental" && vocalConfidence >= 0.45
+        ? (["instrumental_transition_candidate"] as const)
+        : []),
+    ];
     segments.push({
       // Rounding to tenths can otherwise move a boundary just beyond the
       // probed duration (for example 227.45 -> 227.5).
       startSec: Math.max(0, Math.min(duration, roundedStartSec)),
       endSec: Math.max(0, Math.min(duration, roundedEndSec)),
-      labels: beatAligned
-        ? Array.from(new Set([...labels, "beat_aligned_candidate"]))
-        : labels,
+      labels: Array.from(new Set(enrichedLabels)),
       confidence: round(
-        beatAligned ? Math.min(1, confidence + 0.08) : confidence,
+        Math.min(
+          1,
+          confidence + (beatAligned ? 0.05 : 0) + (phraseAligned ? 0.08 : 0),
+        ),
       ),
       reason,
       beatAligned,
       nearestBeatSec: startBeat.time,
+      phraseAligned,
+      nearestPhraseBoundarySec: nearestPhrase.time,
+      phraseBoundaryConfidence: phraseAligned ? phraseGrid.confidence : 0,
+      vocalPresenceProbability,
+      vocalConfidence,
+      vocalState,
       energy,
       spectralBrightness,
       onsetDensity: round(density || 0),
@@ -951,13 +1203,15 @@ function buildAnalysisText(
   return [
     "Local analysis only. No audio was sent to an AI provider.",
     `Analyzer: ${v2.schemaVersion} (${v2.analyzerVersion}); advanced local analysis ${v2.advancedAnalysisAvailable ? "available" : "fell back to basic mode"}.`,
-    "Layer 1 local facts: duration, sample rate, bitrate, loudness, silence, tempo estimate, beat grid, onset density, spectral descriptors, and key estimate.",
+    "Layer 1 local facts: duration, sample rate, bitrate, loudness, silence, tempo estimate, beat/phrase grids, vocal-presence estimate, onset density, spectral descriptors, and key estimate.",
     "Layer 2 heuristic guesses: hook/entry/exit/reset/finale/chorus-like candidates are guesses with confidence and warnings.",
     "Layer 3 scoring/ranking: medley usefulness scores are local heuristics, not musical facts.",
     `Duration: ${analysis.duration ? `${analysis.duration.toFixed(1)}s` : "unknown"}`,
     `Technical: ${analysis.sampleRate || "unknown"} Hz, ${analysis.bitrate || "unknown"} kbps`,
     `Volume: mean ${analysis.meanVolumeDb ?? "unknown"} dB, max ${analysis.maxVolumeDb ?? "unknown"} dB`,
     `Estimated BPM: ${analysis.estimatedBpm ?? "unknown"} (beat confidence ${Math.round(v2.beatGrid.confidence * 100)}%)`,
+    `Inferred phrase grid: ${v2.phraseGrid.boundaries.length} four-bar boundaries (confidence ${Math.round(v2.phraseGrid.confidence * 100)}%; bar phase is estimated)`,
+    `Vocal-presence estimate: ${v2.vocalActivity.windows.length} local windows (confidence ${Math.round(v2.vocalActivity.confidence * 100)}%; not source separation)`,
     `Estimated key: ${v2.tonal.keyEstimate ?? "unknown"} (confidence ${Math.round(v2.tonal.confidence * 100)}%; estimate only)`,
     `Spectral: centroid ${Math.round(v2.spectral.centroidHz.average)} Hz, rolloff ${Math.round(v2.spectral.rolloffHz.average)} Hz, brightness ${Math.round(v2.spectral.brightness.average * 100)}%, flux ${Math.round(v2.spectral.flux.average * 100)}%`,
     `Onsets: ${v2.onsets.times.length} detected, ${v2.onsets.strongTimes.length} strong, density ${v2.onsets.densityPerMinute}/min`,
@@ -1071,6 +1325,12 @@ export async function analyzeLocalAudioFile(input: {
   const onsets = findOnsets(spectral.fluxes, duration);
   const densityWindows = buildDensityWindows(onsets.times, duration);
   const rms = buildRmsWindows(raw, duration);
+  const phraseGrid = buildPhraseGrid(
+    tempo.beats,
+    duration,
+    tempo.confidence,
+  );
+  const vocalActivity = buildVocalActivity(spectral.frames, duration);
   const key = estimateKey(spectral.chroma);
   const essentia = tryEssentia(raw);
   const keyEstimate = key.keyEstimate;
@@ -1087,6 +1347,8 @@ export async function analyzeLocalAudioFile(input: {
     energySections: energy.candidateSections,
     silence,
     beats: tempo.beats,
+    phraseGrid,
+    vocalActivity,
     densityWindows,
     spectralBrightness: spectral.brightness,
   });
@@ -1122,6 +1384,7 @@ export async function analyzeLocalAudioFile(input: {
       tempoSegments: tempoSegments(tempo.beats, duration),
       warnings: beatWarnings,
     },
+    phraseGrid,
     onsets: {
       times: onsets.times,
       strongTimes: onsets.strongTimes,
@@ -1131,6 +1394,7 @@ export async function analyzeLocalAudioFile(input: {
       warnings:
         onsets.confidence < 0.4 ? ["onset_detection_confidence_low"] : [],
     },
+    vocalActivity,
     spectral: {
       centroidHz: {
         ...spectral.centroidStats,

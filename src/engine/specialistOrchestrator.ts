@@ -5,21 +5,31 @@ import type { MedleyDesignPayload } from "./medleyIntelligence";
 import { createProviderSession } from "./providers";
 import type { ProviderRequestAudit } from "./providerRequest";
 import {
+  AiBestMixCurationChoiceSchema,
+  buildAiBestMixCurationOptions,
+  type AiBestMixCurationOption,
+  type AiBestMixTrackPriority,
+} from "./aiBestMix";
+import {
   SPECIALIST_SYSTEM_PROMPTS,
   SPECIALIST_TOOLS,
   buildArrangementStageData,
   buildContextStageData,
   buildProductionStageData,
   buildQualityReviewStageData,
+  buildSpecialistRepairPrompt,
+  compactSpecialistRepairIssues,
   compactTransitionToolResult,
 } from "./specialistPayloads";
 import {
   ArrangementPlanSchema,
   ExecutionReportSchema,
+  MAX_COMPLETE_CANDIDATES,
   MAX_CORRECTION_RETRIES,
   ProjectBriefSchema,
   PROVIDER_REQUEST_TIMEOUT_MS,
   QualityReviewSchema,
+  RenderCandidateSchema,
   SPECIALIST_FALLBACKS,
   SPECIALIST_MODELS,
   TransitionExecutionRequestSchema,
@@ -49,6 +59,28 @@ type ToolResponse = { name: string; id: string; response: unknown };
 export const PRODUCTION_MAX_TURNS = 48;
 
 export type { AutomaticWorkflowCheckpoint } from "../types/specialistWorkflow";
+
+export function selectRegisteredResumeCandidate(
+  manifest: unknown,
+  arrangementVersion: number,
+): RenderCandidate | null {
+  const candidates = Array.isArray((manifest as any)?.candidates)
+    ? (manifest as any).candidates
+        .map((candidate: unknown) => RenderCandidateSchema.safeParse(candidate))
+        .filter((result: any) => result.success)
+        .map((result: any) => result.data as RenderCandidate)
+        .filter(
+          (candidate: RenderCandidate) =>
+            candidate.technicallyValid &&
+            candidate.arrangementVersion === arrangementVersion,
+        )
+        .sort(
+          (left: RenderCandidate, right: RenderCandidate) =>
+            left.candidateVersion - right.candidateVersion,
+        )
+    : [];
+  return candidates.at(-1) ?? null;
+}
 
 type WorkflowOptions = {
   sessionId: string;
@@ -429,17 +461,105 @@ function comparisonPlanIdentity(plan: ArrangementPlan) {
   });
 }
 
+/**
+ * A comparison draft needs to feel like a real alternative to a listener,
+ * rather than merely passing the duplicate-plan check with a cosmetic tweak.
+ */
+export function isMaterialComparisonPlan(
+  baseline: ArrangementPlan,
+  comparison: ArrangementPlan,
+) {
+  if (baseline.orderedTrackIds.join("\u0000") !== comparison.orderedTrackIds.join("\u0000")) {
+    return true;
+  }
+  if (baseline.transitions.length !== comparison.transitions.length) return true;
+
+  let changedTransitions = 0;
+  let changedSections = 0;
+  let changedCharacter = 0;
+  let timelineShiftSec = 0;
+  for (let index = 0; index < baseline.transitions.length; index++) {
+    const before = baseline.transitions[index];
+    const after = comparison.transitions[index];
+    if (
+      before.transitionCandidateId !== after.transitionCandidateId ||
+      before.fromSectionId !== after.fromSectionId ||
+      before.toSectionId !== after.toSectionId ||
+      before.fromExitSec !== after.fromExitSec ||
+      before.toEntrySec !== after.toEntrySec
+    ) {
+      changedTransitions++;
+    }
+    if (
+      before.fromSectionId !== after.fromSectionId ||
+      before.toSectionId !== after.toSectionId
+    ) changedSections++;
+    if (
+      before.style !== after.style ||
+      before.duration !== after.duration ||
+      before.beatAlign !== after.beatAlign
+    ) changedCharacter++;
+    timelineShiftSec +=
+      Math.abs(before.fromExitSec - after.fromExitSec) +
+      Math.abs(before.toEntrySec - after.toEntrySec);
+  }
+
+  // With several handoffs, a real second journey changes at least two of
+  // them. A two-track medley has only one handoff, so require a new section,
+  // a noticeably different timeline, or a different transition character.
+  if (baseline.transitions.length <= 1) {
+    return changedSections > 0 || timelineShiftSec >= 12 || changedCharacter > 0;
+  }
+  return changedTransitions >= 2 ||
+    (changedTransitions > 0 && (changedSections > 0 || timelineShiftSec >= 20 || changedCharacter >= 2));
+}
+
+function comparisonNoveltyScore(
+  baseline: ArrangementPlan,
+  comparison: ArrangementPlan,
+) {
+  if (baseline.orderedTrackIds.join("\u0000") !== comparison.orderedTrackIds.join("\u0000")) {
+    return 10;
+  }
+  return comparison.transitions.reduce((score, transition, index) => {
+    const before = baseline.transitions[index];
+    if (!before) return score + 2;
+    if (before.transitionCandidateId !== transition.transitionCandidateId) score += 2;
+    if (before.fromSectionId !== transition.fromSectionId) score += 1;
+    if (before.toSectionId !== transition.toSectionId) score += 1;
+    if (before.style !== transition.style) score += 0.5;
+    if (before.beatAlign !== transition.beatAlign) score += 0.25;
+    return score;
+  }, 0);
+}
+
+function validatedOptionChoiceIdentity(plan: ArrangementPlan) {
+  return JSON.stringify({
+    orderedTrackIds: plan.orderedTrackIds,
+    transitionCandidateIds: plan.transitions.map(
+      (transition) => transition.transitionCandidateId,
+    ),
+  });
+}
+
 function comparisonOptionStageData(
   projectBrief: ProjectBrief,
   design: MedleyDesignPayload,
   baseline: ArrangementPlan,
+  validatedAlternatives: ValidatedArrangementOption[],
 ) {
+  const hasPrevalidatedAlternative = validatedAlternatives.length > 0;
   return {
-    task:
-      "Create one contrasting, safe arrangement option for a person to compare with the baseline. " +
-      "Use only the supplied transition candidates. Keep every selected track. Change at least one transition candidate, ordering choice, or permitted execution choice. " +
-      "Do not invent timestamps, section IDs, track IDs, or FFmpeg instructions.",
-    stageData: buildArrangementStageData(projectBrief, design),
+    task: hasPrevalidatedAlternative
+      ? "Choose the strongest complete prevalidated arrangement option that gives a person a genuinely contrasting musical journey from the baseline. Favor a noticeably different song order, section path, energy shape, or transition character. Return one supplied option without changing any field."
+      : "Create one contrasting, safe arrangement option for a person to compare with the baseline. " +
+        "Use only the supplied transition candidates. Keep every selected track. Make a material change to the listening journey: a new order, two different handoffs, or one new section/timeline/transition character. " +
+        "Do not invent timestamps, section IDs, track IDs, or FFmpeg instructions.",
+    stageData: buildArrangementStageData(
+      projectBrief,
+      design,
+      hasPrevalidatedAlternative ? validatedAlternatives : undefined,
+    ),
     baseline: {
       orderedTrackIds: baseline.orderedTrackIds,
       transitions: baseline.transitions.map((transition) => ({
@@ -542,13 +662,137 @@ export function buildDeterministicArrangementFallback(
   projectBrief: ProjectBrief,
   context: SpecialistContext,
 ): ArrangementPlan | null {
+  const option = buildValidatedArrangementOptions(
+    design,
+    projectBrief,
+    context,
+    1,
+  )[0];
+  if (!option) return null;
+  return ArrangementPlanSchema.parse({
+    ...option.plan,
+    strategy: "Local target-matched fallback",
+    warnings: ["AI arrangement was unavailable; local transition candidates were used."],
+  });
+}
+
+export type ValidatedArrangementOption = {
+  optionId: string;
+  estimatedDurationSec: number;
+  score: number;
+  plan: ArrangementPlan;
+};
+
+const VALIDATED_TRANSITION_DURATION_SEC = 4;
+const MAX_VARIANTS_PER_TERMINAL = 1_024;
+const MAX_ARRANGEMENT_VARIANTS = 8_192;
+
+type ArrangementVariant = {
+  transitions: MedleyDesignPayload["transitionMatrixSummary"];
+  score: number;
+  partialDurationSec: number;
+};
+
+function retainTargetDurationVariants(
+  variants: ArrangementVariant[],
+  targetPartialDurationSec: number,
+  maximumPartialDurationSec: number,
+) {
+  // Future timeline contributions cannot be negative after adjacency checks,
+  // so a partial plan already beyond the accepted final ceiling can never be
+  // repaired by adding more tracks.
+  const byTerminalAndDuration = new Map<string, ArrangementVariant>();
+  for (const variant of variants) {
+    if (
+      variant.partialDurationSec < 0 ||
+      variant.partialDurationSec > maximumPartialDurationSec + 0.001
+    ) {
+      continue;
+    }
+    const terminal = variant.transitions.at(-1);
+    if (!terminal) continue;
+    const key = [
+      createTransitionCandidateAuthority(terminal),
+      Math.round(variant.partialDurationSec * 1_000),
+    ].join("\u0000");
+    const current = byTerminalAndDuration.get(key);
+    if (!current || variant.score > current.score) {
+      byTerminalAndDuration.set(key, variant);
+    }
+  }
+
+  const byTerminal = new Map<string, ArrangementVariant[]>();
+  for (const variant of byTerminalAndDuration.values()) {
+    const terminalId = createTransitionCandidateAuthority(
+      variant.transitions.at(-1)!,
+    );
+    byTerminal.set(terminalId, [
+      ...(byTerminal.get(terminalId) ?? []),
+      variant,
+    ]);
+  }
+  const retainDiverse = (group: ArrangementVariant[], limit: number) => {
+    if (group.length <= limit) return group;
+    const byTarget = [...group].sort(
+      (a, b) =>
+        Math.abs(a.partialDurationSec - targetPartialDurationSec) -
+          Math.abs(b.partialDurationSec - targetPartialDurationSec) ||
+        b.score - a.score,
+    );
+    const byScore = [...group].sort((a, b) => b.score - a.score);
+    const byDuration = [...group].sort(
+      (a, b) => a.partialDurationSec - b.partialDurationSec,
+    );
+    const retained = [
+      ...byTarget.slice(0, Math.max(1, limit - 192)),
+      ...byScore.slice(0, 96),
+      ...byDuration.slice(0, 48),
+      ...byDuration.slice(-48),
+    ];
+    const seen = new Set<string>();
+    return retained.filter((variant) => {
+      const identity = variant.transitions
+        .map((transition) => createTransitionCandidateAuthority(transition))
+        .join("\u0000");
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    }).slice(0, limit);
+  };
+
+  const retained = [...byTerminal.values()].flatMap((group) =>
+    retainDiverse(group, MAX_VARIANTS_PER_TERMINAL),
+  );
+  return retainDiverse(retained, MAX_ARRANGEMENT_VARIANTS);
+}
+
+/**
+ * Enumerate complete, locally validated arrangements for the provider to
+ * choose between. These are not a silent fallback: OpenRouter must still
+ * return one exact option, and any provider failure still stops the workflow.
+ */
+export function buildValidatedArrangementOptions(
+  design: MedleyDesignPayload,
+  projectBrief: ProjectBrief,
+  context: SpecialistContext,
+  limit = 8,
+): ValidatedArrangementOption[] {
   const targetDurationSec = projectBrief.targetDurationSec;
-  const candidates = findConnectedFallbackOrders(design, projectBrief).flatMap(
+  const toleranceSec = Math.max(5, targetDurationSec * 0.1);
+  const targetPartialDurationSec = Math.max(0, targetDurationSec - 30);
+  const maximumPartialDurationSec = targetDurationSec + toleranceSec;
+  const candidates = findConnectedFallbackOrders(design, projectBrief)
+    .slice(0, 16)
+    .flatMap(
     (orderedTrackIds) => {
-      let variants: Array<{
-        transitions: MedleyDesignPayload["transitionMatrixSummary"];
-        score: number;
-      }> = [{ transitions: [], score: 0 }];
+      const maximumTrackSegmentSec = orderedTrackIds.length >= 3
+        ? targetDurationSec * (targetDurationSec >= 180 ? 0.6 : 0.8)
+        : null;
+      let variants: ArrangementVariant[] = [{
+        transitions: [],
+        score: 0,
+        partialDurationSec: 0,
+      }];
       for (let index = 0; index < orderedTrackIds.length - 1; index++) {
         const options = fallbackTransitionOptions(
           design,
@@ -556,24 +800,46 @@ export function buildDeterministicArrangementFallback(
           orderedTrackIds[index + 1],
         );
         if (!options.length) return [];
-        variants = variants.flatMap((variant) =>
-          options.map((transition) => ({
+        variants = variants.flatMap((variant) => {
+          const previous = variant.transitions.at(-1);
+          return options.flatMap((transition) => {
+            const segmentDurationSec = previous
+              ? transition.fromExitSec - previous.toEntrySec
+              : transition.fromExitSec;
+            if (
+              (previous &&
+                segmentDurationSec < VALIDATED_TRANSITION_DURATION_SEC) ||
+              (maximumTrackSegmentSec !== null &&
+                segmentDurationSec > maximumTrackSegmentSec)
+            ) {
+              return [];
+            }
+            return [{
             transitions: [...variant.transitions, transition],
             score: variant.score + transition.score,
-          })),
+              partialDurationSec:
+                variant.partialDurationSec +
+                segmentDurationSec -
+                VALIDATED_TRANSITION_DURATION_SEC,
+            }];
+          });
+        });
+        variants = retainTargetDurationVariants(
+          variants,
+          targetPartialDurationSec,
+          maximumPartialDurationSec,
         );
-        if (variants.length > 512)
-          variants = variants.sort((a, b) => b.score - a.score).slice(0, 512);
+        if (!variants.length) return [];
       }
       return variants.map((variant) => {
       const plan = ArrangementPlanSchema.parse({
         schemaVersion: 1,
         arrangementVersion: 1,
         projectId: projectBrief.projectId,
-        strategy: "Local target-matched fallback",
+        strategy: "Locally validated arrangement option",
         orderedTrackIds,
         transitions: variant.transitions.map((transition, index) => ({
-          transitionId: `local-transition-${index + 1}`,
+          transitionId: `validated-transition-${index + 1}`,
           transitionCandidateId: createTransitionCandidateAuthority(transition),
           fromTrackId: transition.fromTrackId,
           fromSectionId: transition.fromSectionId,
@@ -581,13 +847,13 @@ export function buildDeterministicArrangementFallback(
           toSectionId: transition.toSectionId,
           fromExitSec: transition.fromExitSec,
           toEntrySec: transition.toEntrySec,
-          duration: 4,
+          duration: VALIDATED_TRANSITION_DURATION_SEC,
           style: styleForTransitionType(transition.transitionType),
           beatAlign: transition.transitionType !== "hard_cut",
-          notes: "Local deterministic arrangement fallback",
+          notes: "Locally measured transition candidate",
         })),
-        confidence: Math.min(1, variant.score / Math.max(1, variants.length)),
-        warnings: ["AI arrangement was unavailable; local transition candidates were used."],
+        confidence: Math.min(1, variant.score / Math.max(1, orderedTrackIds.length - 1)),
+        warnings: ["Every transition is copied from locally measured candidate data."],
       });
       return {
         plan,
@@ -604,7 +870,48 @@ export function buildDeterministicArrangementFallback(
       const bDistance = Math.abs((b.durationSec ?? Infinity) - targetDurationSec);
       return aDistance - bDistance || b.score - a.score;
     });
-  return candidates[0]?.plan ?? null;
+  const seen = new Set<string>();
+  const uniqueCandidates = candidates
+    .filter((candidate) => {
+      const identity = candidate.plan.transitions
+        .map((transition) => transition.transitionCandidateId)
+        .join("\u0000");
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return candidate.durationSec !== null;
+    })
+    .slice(0, Math.max(64, limit * 16));
+  if (!uniqueCandidates.length || limit <= 0) return [];
+
+  // Keep the strongest option first, but deliberately make the rest of the
+  // provider's menu musically different. Without this, near-duplicate
+  // highest-ranked timelines crowd out compelling alternate journeys.
+  const selected = [uniqueCandidates[0]];
+  while (selected.length < limit && selected.length < uniqueCandidates.length) {
+    const remaining = uniqueCandidates.filter((candidate) => !selected.includes(candidate));
+    const next = remaining
+      .map((candidate) => {
+        const novelty = Math.min(
+          ...selected.map((chosen) => comparisonNoveltyScore(chosen.plan, candidate.plan)),
+        );
+        const durationQuality = Math.max(
+          0,
+          1 - Math.abs(candidate.durationSec! - targetDurationSec) / toleranceSec,
+        );
+        const scoreQuality = Math.max(0, Math.min(1, candidate.score / Math.max(1, uniqueCandidates[0].score)));
+        return { candidate, value: novelty * 0.7 + durationQuality * 0.2 + scoreQuality * 0.1 };
+      })
+      .sort((a, b) => b.value - a.value || b.candidate.score - a.candidate.score)[0];
+    if (!next) break;
+    selected.push(next.candidate);
+  }
+  return selected
+    .map((candidate, index) => ({
+      optionId: `validated-option-${index + 1}`,
+      estimatedDurationSec: candidate.durationSec!,
+      score: candidate.score,
+      plan: candidate.plan,
+    }));
 }
 
 async function requestStructuredArtifact<T>(
@@ -726,20 +1033,23 @@ async function requestStructuredArtifact<T>(
           ? (contextualValidate?.(canonical as T) ?? [])
           : formatValidationIssues(parsed.error);
         if (parsed.success && issues.length === 0) return canonical as T;
+        const boundedIssues = compactSpecialistRepairIssues(issues);
         if (repairAttempt === 0) {
           repairAttempt++;
-          message = JSON.stringify({
-            task: `Repair the ${toolName} artifact and call ${toolName} again.`,
-            stageData: JSON.parse(prompt),
-            repairErrors: issues,
+          message = buildSpecialistRepairPrompt({
+            toolName,
+            originalPrompt: prompt,
+            issues: boundedIssues,
           });
           onLog(
-            `Validation repair requested from ${model}: ${issues.join("; ")}`,
+            `Validation repair requested from ${model}: ${boundedIssues.join("; ")}`,
           );
           options.onRepair?.();
           continue;
         }
-        throw new Error(`Validation failed after repair: ${issues.join("; ")}`);
+        throw new Error(
+          `Validation failed after repair: ${boundedIssues.join("; ")}`,
+        );
       } catch (error: any) {
         lastError = error;
         if (signal.aborted) throw error;
@@ -755,6 +1065,88 @@ async function requestStructuredArtifact<T>(
   throw lastError instanceof Error
     ? lastError
     : new Error(`All ${role} specialist models failed`);
+}
+
+export async function selectAiBestMixPool(options: {
+  sessionId: string;
+  config: MedleyConfig;
+  design: MedleyDesignPayload;
+  signal: AbortSignal;
+  onLog: (message: string) => void;
+  onModel?: (model: string) => void;
+  onRequestAudit?: (audit: ProviderRequestAudit) => void;
+}): Promise<AiBestMixCurationOption> {
+  const curationOptions = buildAiBestMixCurationOptions(options.design, {
+    targetDurationMinutes: options.config.targetDuration,
+    minimumTracks: options.config.aiBestMixMinimumTracks,
+    maximumTracks: options.config.aiBestMixMaximumTracks,
+    trackPriorities: options.config.aiBestMixTrackPriorities as Record<
+      string,
+      AiBestMixTrackPriority
+    >,
+  });
+  if (!curationOptions.length) {
+    throw new Error(
+      "AI Best Mix could not find a connected, locally measured subset that satisfies the track limits and must-include choices.",
+    );
+  }
+  options.onLog(
+    `AI Best Mix prepared ${curationOptions.length} locally measured pool option(s) for constrained OpenRouter selection.`,
+  );
+  const choice = await requestStructuredArtifact({
+    role: "arrangement",
+    stage: "context_brief",
+    config: options.config,
+    sessionId: options.sessionId,
+    signal: options.signal,
+    schema: AiBestMixCurationChoiceSchema,
+    toolName: "select_ai_best_mix",
+    systemInstruction:
+      "You are the music curator for AI Best Mix. Choose exactly one supplied curation option. Judge the complete musical journey using only supplied local BPM, key, energy, compatibility, and priority facts. Never invent tracks or alter an option.",
+    tools: [{
+      type: "function",
+      function: {
+        name: "select_ai_best_mix",
+        description: "Select one complete, locally prevalidated AI Best Mix pool option.",
+        parameters: z.toJSONSchema(AiBestMixCurationChoiceSchema),
+      },
+    }],
+    prompt: JSON.stringify({
+      task:
+        "Choose the most musically coherent and creatively purposeful pool option. Retain must-include tracks, reward preferred tracks when musical quality remains strong, and choose a subset rather than keeping weak fits.",
+      targetDurationMinutes: options.config.targetDuration,
+      tracks: options.design.tracks.map((track) => ({
+        trackId: track.trackId,
+        filename: track.filename,
+        tempoEstimate: track.tempoEstimate,
+        tempoConfidence: track.tempoConfidence,
+        keyEstimate: track.keyEstimate,
+        keyConfidence: track.keyConfidence,
+        averageEnergy: track.averageEnergy,
+        peakEnergy: track.peakEnergy,
+        priority: options.config.aiBestMixTrackPriorities[track.trackId] ?? "optional",
+      })),
+      curationOptions,
+      rules: [
+        "Return one supplied optionId exactly.",
+        "Do not add, remove, or reorder track IDs.",
+        "Explain the musical reason briefly without claiming unsupported lyrical or emotional facts.",
+      ],
+    }),
+    contextualValidate: (candidate) =>
+      curationOptions.some((option) => option.optionId === candidate.optionId)
+        ? []
+        : ["optionId: Must identify one supplied curation option"],
+    onLog: options.onLog,
+    onModel: (model) => options.onModel?.(model),
+    onRequestAudit: options.onRequestAudit,
+  });
+  const selected = curationOptions.find((option) => option.optionId === choice.optionId);
+  if (!selected) throw new Error("AI Best Mix returned an unknown pool option");
+  options.onLog(
+    `AI Best Mix selected ${selected.selectedTrackIds.length} track(s) for a ${selected.direction.replaceAll("_", " ")} direction: ${choice.reason}`,
+  );
+  return selected;
 }
 
 async function runProductionRole(options: {
@@ -881,13 +1273,20 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
   let checkpoint = options.resume
     ? makeCheckpoint({
         ...options.resume,
-        activeRequestSequence: options.requestSequence,
+        // A page reload resets the browser-local counter. Claim the checkpoint
+        // with a sequence strictly newer than the saved owner so the resumed
+        // run can advance it while writes from an older tab stay stale.
+        activeRequestSequence: Math.max(
+          options.requestSequence,
+          options.resume.activeRequestSequence + 1,
+        ),
         selectedTrackIds: options.library.length
           ? options.library.map((track) => track.id)
           : options.resume.selectedTrackIds,
       })
     : makeCheckpoint({
         sessionId: options.sessionId,
+        automaticStrategy: options.config.automaticStrategy,
         stage: "context_brief",
         activeRole: null,
         activeModel: null,
@@ -898,6 +1297,7 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         selectedTrackIds: options.library.map((track) => track.id),
         projectBrief: null,
         arrangementPlan: null,
+        arrangementHistory: [],
         executionReport: null,
         currentCandidate: null,
         qualityReview: null,
@@ -990,6 +1390,11 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
     ...context,
     targetDurationSec: projectBrief.targetDurationSec,
   };
+  const validatedArrangementOptions = buildValidatedArrangementOptions(
+    options.design,
+    projectBrief,
+    arrangementContext,
+  );
   let arrangementPlan = checkpoint.arrangementPlan;
   if (arrangementPlan) {
     const resumeErrors = validateArrangementForWorkflow(
@@ -1006,6 +1411,20 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
     }
   }
   if (!arrangementPlan) {
+    if (validatedArrangementOptions.length) {
+      options.onLog(
+        `Local authority checks prepared ${validatedArrangementOptions.length} complete arrangement option(s) for OpenRouter selection.`,
+      );
+    } else {
+      options.onLog(
+        "No complete prevalidated arrangement option was available. OpenRouter was not called because it cannot repair missing or incompatible local transition authority.",
+      );
+      throw new Error(
+        "No valid arrangement could be built from the saved local transition analysis. " +
+        "OpenRouter was not called and no draft was rendered. The saved transition choices cannot include every selected track within the requested duration and balance limits. " +
+        "Cancel this attempt and start a new arrangement so local analysis can rebuild complete transition coverage.",
+      );
+    }
     options.onStage(
       "arrangement",
       "arrangement",
@@ -1028,15 +1447,33 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
       systemInstruction: SPECIALIST_SYSTEM_PROMPTS.arrangement,
       tools: [...SPECIALIST_TOOLS.arrangement],
       prompt: JSON.stringify(
-        buildArrangementStageData(projectBrief, options.design),
+        buildArrangementStageData(
+          projectBrief,
+          options.design,
+          validatedArrangementOptions,
+        ),
       ),
-      contextualValidate: (plan) =>
-        validateArrangementForWorkflow(
+      contextualValidate: (plan) => {
+        const errors = validateArrangementForWorkflow(
           plan,
           arrangementContext,
           projectBrief,
           options.sessionId,
-        ),
+        );
+        if (
+          validatedArrangementOptions.length &&
+          !validatedArrangementOptions.some(
+            (option) =>
+              validatedOptionChoiceIdentity(option.plan) ===
+              validatedOptionChoiceIdentity(plan),
+          )
+        ) {
+          errors.push(
+            "plan: Must use the orderedTrackIds and transitionCandidateIds from one validatedArrangementOption.plan without combining options",
+          );
+        }
+        return errors;
+      },
       canonicalize: (plan) =>
         bindLegacyArrangementAuthority(plan, arrangementContext),
       onLog: options.onLog,
@@ -1073,7 +1510,11 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         signal: options.signal,
       }),
     );
-    await saveRequired({ stage: "production", arrangementPlan });
+    await saveRequired({
+      stage: "production",
+      arrangementPlan,
+      arrangementHistory: [arrangementPlan],
+    });
   } else {
     await readJsonResponse(
       await fetch("/api/session/design-plan", {
@@ -1094,7 +1535,196 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
   let correctionCount = checkpoint.correctionCount;
   let currentCandidate = checkpoint.currentCandidate;
   let qualityReview = checkpoint.qualityReview;
+  let arrangementHistory = checkpoint.arrangementHistory?.length
+    ? [...checkpoint.arrangementHistory]
+    : arrangementPlan
+      ? [arrangementPlan]
+      : [];
   let productionRepairErrors: string[] = [];
+  if (options.resume && checkpoint.stage === "review_candidate") {
+    let stateView: any;
+    try {
+      stateView = await readJsonResponse(
+        await fetch(
+          `/api/session/${encodeURIComponent(options.sessionId)}/state`,
+          { signal: options.signal },
+        ),
+      );
+    } catch (error: any) {
+      if (isAbortLike(error) || options.signal.aborted) throw error;
+      throw new Error(
+        "Could not reconcile the registered candidate after restart. Existing drafts were preserved and no rerender was attempted. " +
+          (error?.message || String(error)),
+      );
+    }
+    const registeredCandidate = selectRegisteredResumeCandidate(
+      stateView?.manifest,
+      arrangementPlan.arrangementVersion,
+    );
+    if (registeredCandidate) {
+      currentCandidate = registeredCandidate;
+      qualityReview = null;
+      options.onLog(
+        `Recovered registered Draft ${registeredCandidate.candidateVersion} after restart; continuing with review without rerendering.`,
+      );
+      await saveRequired({
+        stage: "quality_review",
+        currentCandidate,
+        qualityReview,
+      });
+    }
+  }
+  const targetDraftCount =
+    checkpoint.automaticStrategy === "ai-best-mix" ? MAX_COMPLETE_CANDIDATES : 2;
+  const requestDistinctComparisonPlan = async (
+    baseline: ArrangementPlan,
+  ): Promise<ArrangementPlan> => {
+    const usedPlanChoices = new Set(
+      arrangementHistory.map((plan) => comparisonPlanIdentity(plan)),
+    );
+    const validatedAlternatives = validatedArrangementOptions.filter(
+      (option) =>
+        !usedPlanChoices.has(comparisonPlanIdentity(option.plan)) &&
+        isMaterialComparisonPlan(baseline, option.plan),
+    );
+    options.onLog(
+      validatedAlternatives.length
+        ? `Building Draft 2 from ${validatedAlternatives.length} distinct, locally prevalidated arrangement option(s).`
+        : "Building Draft 2 with a distinct, safe execution choice for comparison.",
+    );
+    return requestStructuredArtifact({
+      role: "arrangement",
+      stage: "candidate_options",
+      config: options.config,
+      sessionId: options.sessionId,
+      signal: options.signal,
+      schema: ArrangementPlanSchema,
+      toolName: "set_design_plan",
+      systemInstruction: SPECIALIST_SYSTEM_PROMPTS.arrangement,
+      tools: [...SPECIALIST_TOOLS.arrangement],
+      prompt: JSON.stringify(
+        comparisonOptionStageData(
+          projectBrief,
+          options.design,
+          baseline,
+          validatedAlternatives,
+        ),
+      ),
+      contextualValidate: (plan) => {
+        const errors = validateArrangementForWorkflow(
+          plan,
+          arrangementContext,
+          projectBrief,
+          options.sessionId,
+        );
+        if (comparisonPlanIdentity(plan) === comparisonPlanIdentity(baseline)) {
+          errors.push(
+            "The comparison option must differ from the baseline arrangement.",
+          );
+        }
+        if (!isMaterialComparisonPlan(baseline, plan)) {
+          errors.push(
+            "The comparison option must create a materially different listening journey: change the order, at least two handoffs, or one handoff by a new section, a 12-second timeline shift, or a different transition character.",
+          );
+        }
+        if (usedPlanChoices.has(comparisonPlanIdentity(plan))) {
+          errors.push(
+            "The comparison option repeats a previously rendered arrangement.",
+          );
+        }
+        if (
+          validatedAlternatives.length &&
+          !validatedAlternatives.some(
+            (option) =>
+              validatedOptionChoiceIdentity(option.plan) ===
+              validatedOptionChoiceIdentity(plan),
+          )
+        ) {
+          errors.push(
+            "plan: Must use the orderedTrackIds and transitionCandidateIds from one distinct validatedArrangementOption.plan without combining options",
+          );
+        }
+        return errors;
+      },
+      canonicalize: (plan) =>
+        ArrangementPlanSchema.parse({
+          ...bindLegacyArrangementAuthority(plan, arrangementContext),
+          arrangementVersion: baseline.arrangementVersion + 1,
+          warnings: [
+            ...plan.warnings,
+            "Distinct comparison option generated for human review.",
+          ],
+        }),
+      onLog: options.onLog,
+      onModel: (model) => {
+        options.onStage("candidate_options", "arrangement", model);
+        saveProgress({
+          activeRole: "arrangement",
+          activeModel: model,
+          attemptedModels: [
+            ...new Set([...checkpoint.attemptedModels, model]),
+          ],
+        });
+      },
+      onRepair: () =>
+        saveProgress({ repairCount: checkpoint.repairCount + 1 }),
+      onRequestAudit: options.onProviderRequestAudit,
+    });
+  };
+  const activateDistinctComparisonPlan = async (
+    alternativePlan: ArrangementPlan,
+    baselineCandidate: RenderCandidate,
+  ) => {
+    if (
+      baselineCandidate.candidateVersion >= MAX_COMPLETE_CANDIDATES ||
+      baselineCandidate.candidateVersion < 1
+    ) {
+      throw new Error(
+        `Draft limit prevents creating a comparison after Draft ${baselineCandidate.candidateVersion}.`,
+      );
+    }
+    await readJsonResponse(
+      await fetch("/api/session/prepare-comparison-option", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": `${options.sessionId}:comparison-option:${alternativePlan.arrangementVersion}`,
+        },
+        body: JSON.stringify({ sessionId: options.sessionId }),
+        signal: options.signal,
+      }),
+    );
+    await readJsonResponse(
+      await fetch("/api/session/design-plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": `${options.sessionId}:arrangement:${alternativePlan.arrangementVersion}`,
+        },
+        body: JSON.stringify({
+          sessionId: options.sessionId,
+          plan: alternativePlan,
+        }),
+        signal: options.signal,
+      }),
+    );
+    options.onLog(
+      `Comparison option locked locally. Rendering Draft ${baselineCandidate.candidateVersion + 1}.`,
+    );
+    arrangementHistory = [...arrangementHistory, alternativePlan].slice(
+      0,
+      MAX_COMPLETE_CANDIDATES,
+    );
+    await saveRequired({
+      stage: "production",
+      arrangementPlan: alternativePlan,
+      arrangementHistory,
+      currentCandidate: baselineCandidate,
+      qualityReview: null,
+      activeRole: null,
+      activeModel: null,
+    });
+  };
   while (true) {
     let executionReport = checkpoint.executionReport;
     let candidateData: {
@@ -1302,8 +1932,48 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         }
       } catch (error: any) {
         if (isAbortLike(error) || options.signal.aborted) throw error;
+        if (
+          correctionCount === 0 &&
+          currentCandidate.candidateVersion < targetDraftCount
+        ) {
+          let alternativePlan: ArrangementPlan | null = null;
+          try {
+            options.onLog(
+              `Draft ${currentCandidate.candidateVersion} passed local technical verification, but OpenRouter could not complete its audio review. Building Draft ${currentCandidate.candidateVersion + 1} so Candidate Review still offers a real comparison.`,
+            );
+            alternativePlan = await requestDistinctComparisonPlan(
+              arrangementPlan,
+            );
+          } catch (comparisonError: any) {
+            if (
+              isAbortLike(comparisonError) ||
+              options.signal.aborted
+            ) {
+              throw comparisonError;
+            }
+            options.onLog(
+              `Draft ${currentCandidate.candidateVersion + 1} could not be prepared after the audio-review failure. ${comparisonError?.message || comparisonError}`,
+            );
+          }
+          if (alternativePlan) {
+            // Once durable state starts advancing toward Draft 2, any server or
+            // checkpoint failure must surface for recovery. Do not misclassify
+            // it as a harmless provider failure and attempt an illegal state
+            // transition into manual review.
+            await activateDistinctComparisonPlan(
+              alternativePlan,
+              currentCandidate,
+            );
+            arrangementPlan = alternativePlan;
+            qualityReview = null;
+            productionRepairErrors = [];
+            continue;
+          }
+        }
         const summary =
-          "OpenRouter could not complete the audio review. The technically valid candidate was preserved for manual review; it was not approved automatically.";
+          currentCandidate.candidateVersion > 1
+            ? "OpenRouter could not complete the audio review. Both technically valid drafts were preserved for Candidate Review; neither was approved automatically."
+            : "OpenRouter could not complete the audio review. The technically valid candidate was preserved for manual review; it was not approved automatically.";
         options.onLog(`${summary} ${error?.message || ""}`.trim());
         await requireAutomaticManualReview(options, summary);
         options.onStage("manual_review_required", null, null);
@@ -1340,72 +2010,18 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
 
     if (qualityReview.approved) {
       if (
-        currentCandidate.candidateVersion === 1 &&
-        correctionCount === 0
+        correctionCount === 0 &&
+        currentCandidate.candidateVersion < targetDraftCount
       ) {
         let alternativePlan: ArrangementPlan;
         try {
           options.onLog(
-            "Draft 1 passed review. Building one distinct, safe option for comparison.",
+            `Draft ${currentCandidate.candidateVersion} passed review. Building distinct Draft ${currentCandidate.candidateVersion + 1} for comparison.`,
           );
-          alternativePlan = await requestStructuredArtifact({
-            role: "arrangement",
-            stage: "candidate_options",
-            config: options.config,
-            sessionId: options.sessionId,
-            signal: options.signal,
-            schema: ArrangementPlanSchema,
-            toolName: "set_design_plan",
-            systemInstruction: SPECIALIST_SYSTEM_PROMPTS.arrangement,
-            tools: [...SPECIALIST_TOOLS.arrangement],
-            prompt: JSON.stringify(
-              comparisonOptionStageData(
-                projectBrief,
-                options.design,
-                arrangementPlan,
-              ),
-            ),
-            contextualValidate: (plan) => {
-              const errors = validateArrangementForWorkflow(
-                plan,
-                arrangementContext,
-                projectBrief,
-                options.sessionId,
-              );
-              if (comparisonPlanIdentity(plan) === comparisonPlanIdentity(arrangementPlan)) {
-                errors.push(
-                  "The comparison option must differ from the baseline arrangement.",
-                );
-              }
-              return errors;
-            },
-            canonicalize: (plan) =>
-              ArrangementPlanSchema.parse({
-                ...bindLegacyArrangementAuthority(plan, arrangementContext),
-                arrangementVersion: arrangementPlan.arrangementVersion + 1,
-                warnings: [
-                  ...plan.warnings,
-                  "Distinct comparison option generated for human review.",
-                ],
-              }),
-            onLog: options.onLog,
-            onModel: (model) => {
-              options.onStage("candidate_options", "arrangement", model);
-              saveProgress({
-                activeRole: "arrangement",
-                activeModel: model,
-                attemptedModels: [
-                  ...new Set([...checkpoint.attemptedModels, model]),
-                ],
-              });
-            },
-            onRepair: () =>
-              saveProgress({ repairCount: checkpoint.repairCount + 1 }),
-            onRequestAudit: options.onProviderRequestAudit,
-          });
+          alternativePlan = await requestDistinctComparisonPlan(arrangementPlan);
         } catch (error: any) {
           const summary =
-            "Draft 1 passed the technical and AI music reviews. A distinct second option could not be produced safely, so Draft 1 is preserved for your choice; no final MP3 was created automatically.";
+            `Draft ${currentCandidate.candidateVersion} passed the technical and AI music reviews. Another materially distinct option could not be produced safely, so every existing draft is preserved for your choice; no final MP3 was created automatically.`;
           options.onLog(`${summary} ${error?.message || ""}`.trim());
           await requireAutomaticManualReview(options, summary);
           options.onStage("manual_review_required", null, null);
@@ -1423,43 +2039,10 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
           };
         }
 
-        await readJsonResponse(
-          await fetch("/api/session/prepare-comparison-option", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Idempotency-Key": `${options.sessionId}:comparison-option:${alternativePlan.arrangementVersion}`,
-            },
-            body: JSON.stringify({ sessionId: options.sessionId }),
-            signal: options.signal,
-          }),
-        );
+        await activateDistinctComparisonPlan(alternativePlan, currentCandidate);
         arrangementPlan = alternativePlan;
-        await readJsonResponse(
-          await fetch("/api/session/design-plan", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Idempotency-Key": `${options.sessionId}:arrangement:${arrangementPlan.arrangementVersion}`,
-            },
-            body: JSON.stringify({
-              sessionId: options.sessionId,
-              plan: arrangementPlan,
-            }),
-            signal: options.signal,
-          }),
-        );
-        options.onLog("Comparison option locked locally. Rendering Draft 2.");
         qualityReview = null;
         productionRepairErrors = [];
-        await saveRequired({
-          stage: "production",
-          arrangementPlan,
-          currentCandidate,
-          qualityReview,
-          activeRole: null,
-          activeModel: null,
-        });
         continue;
       }
       const summary =

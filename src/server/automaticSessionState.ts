@@ -17,7 +17,7 @@ const allowed = new Map<string, Set<string>>([
   ["validating_arrangement", new Set(["executing_transitions", "manual_review_required", "failed"])],
   ["executing_transitions", new Set(["rendering_candidate", "correcting", "cancelled", "failed"])],
   ["rendering_candidate", new Set(["technical_review", "recoverable_error", "failed"])],
-  ["technical_review", new Set(["musical_review", "correcting", "manual_review_required", "failed"])],
+  ["technical_review", new Set(["musical_review", "generating_options", "correcting", "manual_review_required", "failed"])],
   ["musical_review", new Set(["generating_options", "correcting", "manual_review_required", "failed"])],
   ["generating_options", new Set(["validating_arrangement", "manual_review_required", "failed"])],
   ["correcting", new Set(["executing_transitions", "planning", "manual_review_required", "cancelled"])],
@@ -218,6 +218,30 @@ export function readAutomaticIdempotencyResult<T>(input: {
   if (record.requestHash !== stableHash(input.request)) {
     throw new Error("Idempotency key was reused with a different request");
   }
+  if (record.responseHash !== stableHash(record.response)) {
+    throw new Error("Persisted idempotency response integrity check failed");
+  }
+  return cloneJson(record.response) as T;
+}
+
+/**
+ * Read a completed response without proposing a new request. This is only for
+ * read-only resume endpoints that need the exact authority already committed
+ * by a prior idempotent operation; it never executes or records work.
+ */
+export function readAutomaticIdempotencyResponse<T>(input: {
+  workDir: string;
+  sessionId: string;
+  operation: unknown;
+  key: string;
+}): T | null {
+  const operation = IdempotencyOperationV1Schema.parse(input.operation);
+  const state = readAutomaticSessionState(input.workDir, input.sessionId);
+  if (!state) return null;
+  const record = state.idempotencyRecords.find(
+    (item) => item.operation === operation && item.key === input.key,
+  );
+  if (!record) return null;
   if (record.responseHash !== stableHash(record.response)) {
     throw new Error("Persisted idempotency response integrity check failed");
   }

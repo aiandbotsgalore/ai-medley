@@ -8,7 +8,7 @@ import {
   Pause,
   X,
 } from "lucide-react";
-import type { ProviderId } from "./ConfigPanel";
+import type { AutomaticStrategy, ProviderId } from "./ConfigPanel";
 import { moveItem } from "../utils/accessibility";
 
 export interface LibraryFile {
@@ -31,6 +31,7 @@ interface LibrarySidebarProps {
   status: string;
   provider: ProviderId;
   apiReady: boolean;
+  automaticStrategy?: AutomaticStrategy;
   onRemove: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onToggleSelected: (id: string) => void;
@@ -220,6 +221,7 @@ export default function LibrarySidebar({
   status,
   provider,
   apiReady,
+  automaticStrategy = "all-selected",
   onRemove,
   onReorder,
   onToggleSelected,
@@ -277,7 +279,7 @@ export default function LibrarySidebar({
             <FileAudio className="w-3 h-3" /> Source Material
           </div>
           <span className="text-[10px] font-mono text-[#00F0FF]">
-            {selectedTrackIds.length}/{library.length} selected
+            {selectedTrackIds.length}/{library.length} {automaticStrategy === "ai-best-mix" ? "in pool" : "selected"}
           </span>
         </div>
         {library.length > 0 ? (

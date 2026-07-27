@@ -30,6 +30,7 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `GET /api/file-read`
 - `GET /api/health`
 - `GET /api/history`
+- `GET /api/session/:sessionId/design-authority`
 - `GET /api/library`
 - `GET /api/session/:id`
 - `GET /api/session/:id/stream`

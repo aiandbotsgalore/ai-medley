@@ -5,9 +5,33 @@ import {
 } from "../types/specialistWorkflow";
 import {
   isRecoveredCandidateCompatibleWithExecution,
+  resolveTransitionPreviewWindow,
   resolveAutomaticRenderTransitions,
   sanitizeResolvedTransitionsForManifest,
 } from "./transitionResolution";
+
+const clampedPreviewWindow = resolveTransitionPreviewWindow({
+  fromExitSec: 267.1,
+  toEntrySec: 141.3,
+  durationSec: 4,
+  fromSourceDurationSec: 267.08,
+  toSourceDurationSec: 256.9,
+});
+assert.equal(clampedPreviewWindow.fromStartSec, 262.955);
+assert.equal(clampedPreviewWindow.actualFromExitSec, 266.955);
+assert.equal(clampedPreviewWindow.toStartSec, 141.3);
+assert.equal(clampedPreviewWindow.maxSafeFromExitSec, 266.955);
+assert.throws(
+  () =>
+    resolveTransitionPreviewWindow({
+      fromExitSec: 2,
+      toEntrySec: 0,
+      durationSec: 4,
+      fromSourceDurationSec: 4.124,
+      toSourceDurationSec: 10,
+    }),
+  /shorter than the requested transition preview/,
+);
 
 const plan = ArrangementPlanSchema.parse({
   schemaVersion: 1,

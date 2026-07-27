@@ -7,11 +7,15 @@ import type { MedleyDesignPayload } from "./medleyIntelligence";
 import {
   buildDeterministicArrangementFallback,
   buildDeterministicProjectBrief,
+  buildValidatedArrangementOptions,
   getAutomaticProviderAttempts,
+  isMaterialComparisonPlan,
   normalizeRenderFailureFeedback,
   runAutomaticSpecialistWorkflow,
+  selectRegisteredResumeCandidate,
   type AutomaticWorkflowCheckpoint,
 } from "./specialistOrchestrator";
+import { buildArrangementStageData } from "./specialistPayloads";
 import { SERVER_MANAGED_API_KEY } from "../constants/provider";
 import {
   ArrangementPlanSchema,
@@ -193,6 +197,29 @@ const design: MedleyDesignPayload = {
 arrangementPlan.transitions[0].transitionCandidateId =
   createTransitionCandidateAuthority(design.transitionMatrixSummary[0]);
 
+assert.equal(
+  isMaterialComparisonPlan(arrangementPlan, {
+    ...arrangementPlan,
+    arrangementVersion: 2,
+    transitions: [{ ...arrangementPlan.transitions[0], notes: "Cosmetic wording only" }],
+  }),
+  false,
+  "a label or notes-only edit must not masquerade as a comparison mix",
+);
+assert.equal(
+  isMaterialComparisonPlan(arrangementPlan, {
+    ...arrangementPlan,
+    arrangementVersion: 2,
+    transitions: [{
+      ...arrangementPlan.transitions[0],
+      fromExitSec: 62,
+      transitionCandidateId: "transition-candidate-v1-materially-different",
+    }],
+  }),
+  true,
+  "a one-handoff medley needs a clearly different section timeline to be a real comparison",
+);
+
 const localFallback = buildDeterministicArrangementFallback(
   design,
   { ...projectBrief, targetDurationSec: 106 },
@@ -214,6 +241,40 @@ const localFallback = buildDeterministicArrangementFallback(
 );
 assert.equal(localFallback?.transitions[0].fromSectionId, "a-1");
 assert.equal(localFallback?.transitions[0].toSectionId, "b-1");
+const validatedOptions = buildValidatedArrangementOptions(
+  design,
+  { ...projectBrief, targetDurationSec: 106 },
+  {
+    trackIds: new Set(["a", "b"]),
+    sectionsById: new Map([
+      ["a-1", { trackId: "a", startSec: 0, endSec: 90 }],
+      ["b-1", { trackId: "b", startSec: 10, endSec: 60 }],
+    ]),
+    durationsByTrackId: new Map([
+      ["a", 120],
+      ["b", 140],
+    ]),
+    targetDurationSec: 106,
+    transitionCandidatesById: new Map([
+      [createTransitionCandidateAuthority(design.transitionMatrixSummary[0]), design.transitionMatrixSummary[0]],
+    ]),
+  },
+);
+assert.equal(validatedOptions.length, 1);
+assert.equal(validatedOptions[0].estimatedDurationSec, 106);
+assert.match(validatedOptions[0].plan.strategy, /validated arrangement option/i);
+const constrainedArrangementPayload = buildArrangementStageData(
+  { ...projectBrief, targetDurationSec: 106 },
+  design,
+  validatedOptions,
+);
+assert.equal(constrainedArrangementPayload.validatedArrangementOptions.length, 1);
+assert.equal(constrainedArrangementPayload.transitionCandidates.length, 0);
+assert.match(constrainedArrangementPayload.task, /musically intentional complete/i);
+assert.match(
+  constrainedArrangementPayload.selectionRules.join(" "),
+  /without changing any field/i,
+);
 assert.deepEqual(
   getAutomaticProviderAttempts("arrangement", {
     ...DEFAULT_CONFIG,
@@ -405,6 +466,96 @@ assert.equal(
   balanceFallback?.transitions[0].fromExitSec,
   120,
   "fallback must consider the shorter valid candidate even when it ranks below the top 12",
+);
+
+// Regression for an eight-track, seven-minute arrangement where the valid
+// timeline depends on lower-ranked choices on several different edges. The
+// former proportional beam pruning discarded this combination after the
+// Cartesian product crossed 512 variants.
+const durationSearchTrackIds = Array.from(
+  { length: 8 },
+  (_, index) => `duration-track-${index + 1}`,
+);
+const durationSearchTimings = [
+  [[432.5, 66.2, 0.832], [108.1, 66.2, 0.831], [147.7, 66.2, 0.825], [147.7, 108.6, 0.824], [432.5, 235.1, 0.79]],
+  [[267.1, 0, 0.84], [267.1, 226.1, 0.831], [267.1, 141.3, 0.828], [267.1, 87.8, 0.827], [267.1, 66.4, 0.822]],
+  [[256.9, 0, 0.766], [256.9, 283.7, 0.764], [30.8, 0, 0.741], [256.9, 163.9, 0.741], [256.9, 83.3, 0.733]],
+  [[322.3, 0, 0.756], [322.3, 83.1, 0.71], [38.7, 0, 0.692], [38.7, 83.1, 0.685], [128.1, 0, 0.684]],
+  [[216.7, 0, 0.786], [216.7, 47.4, 0.758], [216.7, 200.2, 0.754], [26, 0, 0.735], [26, 200.2, 0.713]],
+  [[227.5, 0, 0.723], [27.3, 161.2, 0.664], [227.5, 161.2, 0.652], [227.5, 127.6, 0.645], [227.5, 95.7, 0.642]],
+  [[201.5, 0, 0.828], [201.5, 135.2, 0.802], [122.6, 0, 0.777], [152.8, 0, 0.774], [55.4, 0, 0.772]],
+] as const;
+const durationSearchDesign: MedleyDesignPayload = {
+  ...design,
+  tracks: durationSearchTrackIds.map((trackId, index) => ({
+    ...design.tracks[0],
+    trackId,
+    filename: `${trackId}.mp3`,
+    durationSec: 500,
+    confidence: 0.9 - index / 100,
+  })),
+  sections: durationSearchTrackIds.map((trackId) => ({
+    ...design.sections[0],
+    sectionId: `${trackId}-section`,
+    trackId,
+    startSec: 0,
+    endSec: 500,
+    durationSec: 500,
+  })),
+  transitionMatrixSummary: durationSearchTimings.flatMap((timings, edgeIndex) =>
+    timings.map(([fromExitSec, toEntrySec, score]) => ({
+      ...design.transitionMatrixSummary[0],
+      fromTrackId: durationSearchTrackIds[edgeIndex],
+      fromSectionId: `${durationSearchTrackIds[edgeIndex]}-section`,
+      toTrackId: durationSearchTrackIds[edgeIndex + 1],
+      toSectionId: `${durationSearchTrackIds[edgeIndex + 1]}-section`,
+      fromExitSec,
+      toEntrySec,
+      score,
+    })),
+  ),
+  recommendedStrategies: [],
+};
+const durationSearchBrief: ProjectBrief = {
+  ...projectBrief,
+  projectId: "duration-search",
+  targetDurationSec: 420,
+  recommendedOrderIds: durationSearchTrackIds,
+  trackSummaries: durationSearchTrackIds.map((trackId) => ({
+    ...projectBrief.trackSummaries[0],
+    trackId,
+    filename: `${trackId}.mp3`,
+    durationSec: 500,
+    recommendedSectionIds: [`${trackId}-section`],
+  })),
+};
+const durationSearchOptions = buildValidatedArrangementOptions(
+  durationSearchDesign,
+  durationSearchBrief,
+  {
+    trackIds: new Set(durationSearchTrackIds),
+    sectionsById: new Map(
+      durationSearchTrackIds.map((trackId) => [
+        `${trackId}-section`,
+        { trackId, startSec: 0, endSec: 500 },
+      ]),
+    ),
+    durationsByTrackId: new Map(
+      durationSearchTrackIds.map((trackId) => [trackId, 500]),
+    ),
+    targetDurationSec: 420,
+    transitionCandidatesById: new Map(
+      durationSearchDesign.transitionMatrixSummary.map((candidate) => [
+        createTransitionCandidateAuthority(candidate),
+        candidate,
+      ]),
+    ),
+  },
+);
+assert.ok(durationSearchOptions.length > 0);
+assert.ok(
+  Math.abs(durationSearchOptions[0].estimatedDurationSec - 420) <= 42,
+  "target-aware search must retain a complete timeline inside the ten-percent duration tolerance",
 );
 
 function resumeCheckpoint(): AutomaticWorkflowCheckpoint {
@@ -1255,6 +1406,187 @@ assert.equal(fullWorkflowAudioReviewRequests, 2, "each comparison draft receives
 assert.equal(fullWorkflowRequests.includes("/api/provider/openrouter"), true);
 assert.equal(fullWorkflowStages.at(-1), "manual_review_required");
 assert.equal(fullWorkflowCheckpoints.at(-1)?.stage, "manual_review_required");
+
+// Regression: a failed AI listening pass must not make a technically valid
+// Draft 1 the only choice. The comparison arrangement remains an OpenRouter
+// decision, Draft 2 keeps Draft 1 as its parent, and a second listening failure
+// stops in Candidate Review only after both candidates have been preserved.
+const audioFailureBrief: ProjectBrief = {
+  ...projectBrief,
+  projectId: fullWorkflowSessionId,
+};
+const audioFailureExecutionReport = {
+  schemaVersion: 1 as const,
+  executionVersion: 1,
+  arrangementVersion: fullWorkflowPlan.arrangementVersion,
+  attemptedTransitions: fullWorkflowPlan.transitions.map((transition) => ({
+    ...transition,
+    success: true,
+    actualFromExitSec: transition.fromExitSec,
+    actualToEntrySec: transition.toEntrySec,
+    previewPath: fullWorkflowCandidate.previewPaths[0],
+    error: null,
+  })),
+  technicalWarnings: [],
+  unresolvedFailures: [],
+  completedAt: new Date(0).toISOString(),
+};
+const audioFailureCheckpoints: AutomaticWorkflowCheckpoint[] = [];
+const audioFailureReviewedCandidates: string[] = [];
+const audioFailurePreservedCandidates = [fullWorkflowCandidate.candidateId];
+let audioFailureComparisonRequests = 0;
+let audioFailureRenderRequests = 0;
+let audioFailureManualReviewRequests = 0;
+let audioFailureManualReviewReason = "";
+
+globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+  const target = String(url);
+  if (
+    target === "/api/session/project-brief" ||
+    target === "/api/session/design-plan"
+  ) {
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/session/audio-review") {
+    const body = JSON.parse(String(init?.body ?? ""));
+    audioFailureReviewedCandidates.push(body.candidateId);
+    return new Response(
+      JSON.stringify({ error: "Mock OpenRouter audio input unavailable" }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  if (target === "/api/provider/openrouter") {
+    audioFailureComparisonRequests++;
+    return openRouterToolCall(
+      "openrouter-arrangement-after-audio-failure",
+      "set_design_plan",
+      fullWorkflowAlternativePlan,
+    );
+  }
+  if (target === "/api/session/prepare-comparison-option") {
+    assert.equal(
+      new Headers(init?.headers).get("Idempotency-Key"),
+      `${fullWorkflowSessionId}:comparison-option:2`,
+    );
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/apply-transition") {
+    return new Response(JSON.stringify({
+      success: true,
+      outputPath: fullWorkflowAlternativeCandidate.previewPaths[0],
+      actualFromExitSec: 80,
+      actualToEntrySec: 10,
+      durationUsed: 4.5,
+    }), { status: 200 });
+  }
+  if (target === "/api/session/execution-report") {
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/render-review-candidate") {
+    audioFailureRenderRequests++;
+    const body = JSON.parse(String(init?.body ?? ""));
+    assert.equal(body.parentCandidateId, fullWorkflowCandidate.candidateId);
+    assert.equal(body.executionVersion, 2);
+    assert.equal(
+      new Headers(init?.headers).get("Idempotency-Key"),
+      `${fullWorkflowSessionId}:candidate:2:2:${fullWorkflowCandidate.candidateId}`,
+    );
+    audioFailurePreservedCandidates.push(
+      fullWorkflowAlternativeCandidate.candidateId,
+    );
+    return new Response(JSON.stringify({
+      success: true,
+      candidate: fullWorkflowAlternativeCandidate,
+      quality: { note: "Mock technical quality pass" },
+      resolvedTransitions: fullWorkflowAlternativeCandidate.resolvedTransitions,
+    }), { status: 200 });
+  }
+  if (target === "/api/session/manual-review-required") {
+    audioFailureManualReviewRequests++;
+    const body = JSON.parse(String(init?.body ?? ""));
+    audioFailureManualReviewReason = body.reason;
+    return new Response(
+      JSON.stringify({ success: true, alreadyRequired: false }),
+      { status: 200 },
+    );
+  }
+  throw new Error(`Unexpected audio-failure comparison fetch: ${target}`);
+}) as typeof fetch;
+
+const audioFailureResult = await runAutomaticSpecialistWorkflow({
+  sessionId: fullWorkflowSessionId,
+  config: {
+    ...DEFAULT_CONFIG,
+    openrouterApiKey: SERVER_MANAGED_API_KEY,
+    automaticOpenRouterFallbackModel: "test/openrouter-fallback",
+  },
+  library: [],
+  design: fullWorkflowDesign,
+  signal: new AbortController().signal,
+  requestSequence: 2,
+  resume: {
+    schemaVersion: 3,
+    workflowVersion: 4,
+    sessionId: fullWorkflowSessionId,
+    workflowMode: "automatic",
+    stage: "quality_review",
+    activeRole: null,
+    activeModel: null,
+    activeRequestSequence: 99,
+    attemptedModels: [],
+    repairCount: 0,
+    correctionCount: 0,
+    selectedTrackIds: ["a", "b"],
+    projectBrief: audioFailureBrief,
+    arrangementPlan: fullWorkflowPlan,
+    executionReport: audioFailureExecutionReport,
+    currentCandidate: fullWorkflowCandidate,
+    qualityReview: null,
+    savedAt: new Date(0).toISOString(),
+  },
+  onLog: () => {},
+  onStage: () => {},
+  onCheckpoint: async (checkpoint) => {
+    audioFailureCheckpoints.push(structuredClone(checkpoint));
+  },
+  onMetrics: () => {},
+});
+
+assert.equal(audioFailureResult.manualReviewRequired, true);
+assert.equal(audioFailureComparisonRequests, 1);
+assert.equal(audioFailureRenderRequests, 1, "Draft 1 must not be rerendered");
+assert.equal(audioFailureManualReviewRequests, 1);
+assert.match(audioFailureManualReviewReason, /both technically valid drafts were preserved/i);
+assert.deepEqual(audioFailureReviewedCandidates, [
+  fullWorkflowCandidate.candidateId,
+  fullWorkflowAlternativeCandidate.candidateId,
+]);
+assert.deepEqual(audioFailurePreservedCandidates, [
+  fullWorkflowCandidate.candidateId,
+  fullWorkflowAlternativeCandidate.candidateId,
+]);
+assert.equal(
+  audioFailureCheckpoints.at(-1)?.currentCandidate?.candidateId,
+  fullWorkflowAlternativeCandidate.candidateId,
+);
+assert.equal(audioFailureCheckpoints.at(-1)?.stage, "manual_review_required");
+assert.equal(
+  selectRegisteredResumeCandidate(
+    {
+      candidates: [fullWorkflowCandidate, fullWorkflowAlternativeCandidate],
+    },
+    fullWorkflowAlternativeCandidate.arrangementVersion,
+  )?.candidateId,
+  fullWorkflowAlternativeCandidate.candidateId,
+  "resume selects the already registered candidate for the active arrangement",
+);
+assert.equal(
+  audioFailureCheckpoints.every(
+    (checkpoint) => checkpoint.activeRequestSequence === 100,
+  ),
+  true,
+  "resume must claim a checkpoint with a sequence newer than the saved browser owner",
+);
 
 globalThis.fetch = originalFetch;
 (globalThis as any).window = originalWindow;

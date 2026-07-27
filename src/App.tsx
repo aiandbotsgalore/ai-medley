@@ -52,6 +52,7 @@ import MedleyMatchPanel from "./components/MedleyMatchPanel";
 import type { MedleyDesignPayload } from "./engine/medleyIntelligence";
 import {
   runAutomaticSpecialistWorkflow,
+  selectAiBestMixPool,
   type AutomaticWorkflowCheckpoint,
 } from "./engine/specialistOrchestrator";
 import {
@@ -1866,6 +1867,37 @@ export default function App() {
     sessionIdRef.current = sid;
     const isActiveRequest = () =>
       activeRequestSequenceRef.current === requestSequence;
+    const recordProviderAudit = (audit: ProviderRequestAudit) => {
+      if (!isActiveRequest()) return;
+      const existingIndex = providerRequestAuditsRef.current.findIndex(
+        (item) => item.requestId === audit.requestId,
+      );
+      if (existingIndex >= 0) providerRequestAuditsRef.current[existingIndex] = audit;
+      else providerRequestAuditsRef.current.push(audit);
+      (window as any).__providerRequestAudits = providerRequestAuditsRef.current;
+      if (audit.status === "measured") {
+        addLog(
+          `Provider payload ${audit.stage} #${audit.requestNumber}: ` +
+            `${audit.utf8Bytes.toLocaleString()} bytes, ${audit.estimatedTokens.toLocaleString()} estimated tokens`,
+        );
+      } else if (audit.status === "failed") {
+        const routeNote = audit.routing
+          ? ` route=${audit.routing.summary ?? audit.routing.strategy ?? "reported"}`
+          : "";
+        const providerNote = audit.providerErrorType
+          ? ` provider=${audit.providerErrorType}`
+          : "";
+        addLog(
+          `Provider attempt failed during ${audit.stage}: ` +
+            `${audit.errorCategory ?? "unknown"}${providerNote} (${audit.model}, request ${audit.requestNumber})${routeNote}`,
+        );
+      } else if (audit.routing?.attempt && audit.routing.attempt > 1) {
+        addLog(
+          `OpenRouter recovered ${audit.stage} through routing attempt ${audit.routing.attempt}: ` +
+            `${audit.routing.summary ?? audit.model}`,
+        );
+      }
+    };
     connectSSE(sid, {
       onSnapshot: (snapshot) => {
         if (!isActiveRequest() || !snapshot) return;
@@ -1906,28 +1938,68 @@ export default function App() {
       },
     });
     try {
-      const authorityResponse = await fetch("/api/medley-intelligence/design", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": `${sid}:session-creation`,
-        },
-        body: JSON.stringify({
+      let workflowLibrary = lib;
+      if (!resume && config.automaticStrategy === "ai-best-mix") {
+        setCurrentPhase("AI BEST MIX · CURATING TRACK POOL");
+        setSpecialistRole("arrangement");
+        const selectedPool = await selectAiBestMixPool({
           sessionId: sid,
-          trackIds: lib.map((track) => track.id),
-          userConstraints: {
-            style: config.style,
-            targetDurationMinutes: config.targetDuration,
-            crossfadeDurationSeconds: config.crossfadeDuration,
-            customInstructions: config.customInstructions || undefined,
+          config,
+          design,
+          signal,
+          onLog: (message) => {
+            if (isActiveRequest()) addLog(message);
           },
-        }),
-        signal,
-      });
+          onModel: (model) => {
+            if (!isActiveRequest()) return;
+            setSpecialistModel(model);
+          },
+          onRequestAudit: recordProviderAudit,
+        });
+        workflowLibrary = lib.filter((track) =>
+          selectedPool.selectedTrackIds.includes(track.id),
+        );
+        if (workflowLibrary.length !== selectedPool.selectedTrackIds.length) {
+          throw new Error("AI Best Mix selected a track that is no longer available in the library.");
+        }
+        const omittedNames = lib
+          .filter((track) => !selectedPool.selectedTrackIds.includes(track.id))
+          .map((track) => track.originalName);
+        if (omittedNames.length) {
+          addLog(`AI Best Mix left out ${omittedNames.length} weaker fit(s): ${omittedNames.join(", ")}`);
+        }
+      }
+      const authorityResponse = resume
+        ? await fetch(
+            `/api/session/${encodeURIComponent(sid)}/design-authority`,
+            { signal },
+          )
+        : await fetch("/api/medley-intelligence/design", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": `${sid}:session-creation`,
+            },
+            body: JSON.stringify({
+              sessionId: sid,
+              trackIds: workflowLibrary.map((track) => track.id),
+              userConstraints: {
+                style: config.style,
+                automaticStrategy: config.automaticStrategy,
+                targetDurationMinutes: config.targetDuration,
+                crossfadeDurationSeconds: config.crossfadeDuration,
+                customInstructions: config.customInstructions || undefined,
+              },
+            }),
+            signal,
+          });
       const authorityData = await authorityResponse.json().catch(() => ({}));
       if (!authorityResponse.ok || !authorityData.design) {
         throw new Error(
-          authorityData.error || "Could not establish server design authority",
+          authorityData.error ||
+            (resume
+              ? "Could not restore the pinned server design authority"
+              : "Could not establish server design authority"),
         );
       }
       const authoritativeDesign = authorityData.design as MedleyDesignPayload;
@@ -1935,7 +2007,7 @@ export default function App() {
       const result = await runAutomaticSpecialistWorkflow({
         sessionId: sid,
         config,
-        library: lib,
+        library: workflowLibrary,
         design: authoritativeDesign,
         signal,
         requestSequence,
@@ -1968,40 +2040,7 @@ export default function App() {
             phase: "QUALITY REVIEW",
           });
         },
-        onProviderRequestAudit: (audit) => {
-          if (!isActiveRequest()) return;
-          const existingIndex = providerRequestAuditsRef.current.findIndex(
-            (item) => item.requestId === audit.requestId,
-          );
-          if (existingIndex >= 0)
-            providerRequestAuditsRef.current[existingIndex] = audit;
-          else providerRequestAuditsRef.current.push(audit);
-          (window as any).__providerRequestAudits =
-            providerRequestAuditsRef.current;
-          if (audit.status === "measured") {
-            addLog(
-              `Provider payload ${audit.stage} #${audit.requestNumber}: ` +
-                `${audit.utf8Bytes.toLocaleString()} bytes, ${audit.estimatedTokens.toLocaleString()} estimated tokens`,
-            );
-          } else if (audit.status === "failed") {
-            const routing = audit.routing;
-            const routeNote = routing
-              ? ` route=${routing.summary ?? routing.strategy ?? "reported"}`
-              : "";
-            const providerNote = audit.providerErrorType
-              ? ` provider=${audit.providerErrorType}`
-              : "";
-            addLog(
-              `Provider attempt failed during ${audit.stage}: ` +
-                `${audit.errorCategory ?? "unknown"}${providerNote} (${audit.model}, request ${audit.requestNumber})${routeNote}`,
-            );
-          } else if (audit.routing?.attempt && audit.routing.attempt > 1) {
-            addLog(
-              `OpenRouter recovered ${audit.stage} through routing attempt ${audit.routing.attempt}: ` +
-                `${audit.routing.summary ?? audit.model}`,
-            );
-          }
-        },
+        onProviderRequestAudit: recordProviderAudit,
       });
       if (!isActiveRequest()) return;
       setSummary(result.summary);
@@ -2452,6 +2491,8 @@ export default function App() {
       {showConfig && (
         <ConfigPanel
           config={config}
+          library={library}
+          selectedTrackIds={selectedTrackIds}
           onUpdate={setConfig}
           onClose={() => setShowConfig(false)}
         />
@@ -2466,6 +2507,7 @@ export default function App() {
             provider={
               config.modelMode === "automatic" ? "openrouter" : config.provider
             }
+            automaticStrategy={config.automaticStrategy}
             apiReady={hasProviderKey}
             onRemove={removeFile}
             onReorder={reorderLibrary}

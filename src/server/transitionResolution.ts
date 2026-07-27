@@ -24,6 +24,52 @@ export type ServerTransitionExecutionRecords = Record<
   ServerTransitionExecutionRecord | undefined
 >;
 
+// Compressed containers can report a duration that includes encoder delay or
+// padding. FFmpeg's atrim/acrossfade needs the complete requested window, so a
+// small decoded-audio margin is required at the source tail.
+export const TRANSITION_SOURCE_END_HEADROOM_SEC = 0.125;
+
+export function resolveTransitionPreviewWindow(input: {
+  fromExitSec: number;
+  toEntrySec: number;
+  durationSec: number;
+  fromSourceDurationSec: number;
+  toSourceDurationSec: number;
+}) {
+  if (
+    !Number.isFinite(input.durationSec) ||
+    input.durationSec <= 0 ||
+    input.fromSourceDurationSec <
+      input.durationSec + TRANSITION_SOURCE_END_HEADROOM_SEC ||
+    input.toSourceDurationSec <
+      input.durationSec + TRANSITION_SOURCE_END_HEADROOM_SEC
+  ) {
+    throw new Error("Source audio is shorter than the requested transition preview");
+  }
+  const maxSafeFromExitSec =
+    input.fromSourceDurationSec - TRANSITION_SOURCE_END_HEADROOM_SEC;
+  const maxSafeToStartSec =
+    input.toSourceDurationSec -
+    input.durationSec -
+    TRANSITION_SOURCE_END_HEADROOM_SEC;
+  const actualFromExitSec = Math.min(
+    maxSafeFromExitSec,
+    Math.max(input.durationSec, input.fromExitSec),
+  );
+  const actualToEntrySec = Math.min(
+    Math.max(0, input.toEntrySec),
+    maxSafeToStartSec,
+  );
+  return {
+    fromStartSec: actualFromExitSec - input.durationSec,
+    toStartSec: actualToEntrySec,
+    actualFromExitSec,
+    actualToEntrySec,
+    maxSafeFromExitSec,
+    maxSafeToStartSec,
+  };
+}
+
 /** Keeps render-only scratch timings out of strict persisted manifests. */
 export function sanitizeResolvedTransitionsForManifest(
   transitions: unknown[],

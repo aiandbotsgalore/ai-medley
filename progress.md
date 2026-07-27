@@ -660,3 +660,37 @@
 - A second isolated browser check proved that a restored verified final opens on
   startup, clicking New session returns to upload, and checkpoint refresh does
   not reopen the old final after 1.5 seconds. Browser errors remained empty.
+# 2026-07-26 — Medley intelligence upgrade
+
+- User approved implementing the complete intelligence improvement set in
+  related increments.
+- Goal Mode created for the audited #3–#8 implementation. The final plan was
+  reconciled with existing partial preview, global-planning, diversity, and
+  wisdom behavior so those paths will be extended rather than duplicated.
+- Phase 0 began with a read-only worktree/protected-path inventory. The code
+  change set contains no library/workdir/dist/environment path.
+- Created branch `codex/medley-intelligence-upgrade`.
+- Phase 0 baseline passed `npm test`, `npm run lint`, `npm run build`, and
+  `npm run test:production-start` (owned temporary port 33866). Existing
+  `module.register()` deprecation and Vite chunk-size warnings were
+  non-blocking; no test or build failed.
+- Created the active staged plan and began Phase 0 contract tracing.
+- Located the analyzer, persistence contract, design scoring, AI Best Mix
+  curation, and route/operator contracts.
+- Phase 1 design selected: reuse the existing FFT/beat pass, add explicit
+  phrase-grid and vocal-activity facts, and keep legacy-field fallbacks.
+- Defined Phase 1 compatibility behavior and confidence gating before code
+  changes.
+- Added failing-first assertions for phrase grids, vocal windows, per-section
+  scores, and vocal-collision penalties. The direct ad-hoc local-audio test
+  invocation hit the existing Essentia WASM loader path, so verification will
+  use the repository test commands after implementation.
+- Phase 1 implemented with analyzer version `local-analysis-v2.2.0`: inferred
+  four-bar phrase boundaries, local vocal-presence windows, phrase-aware
+  segment snapping, instrumental transition labels, and confidence-gated
+  vocal collision penalties in both full and lightweight pair scoring.
+- `npm run lint` and the complete mocked `npm test` suite passed. Provider
+  payload audit remained under its limit (largest 14,361 bytes / 4,779
+  estimated tokens). No live provider call was made.
+- No audio, candidate, final, session, history, wisdom, checkpoint, or
+  environment artifact has been changed.

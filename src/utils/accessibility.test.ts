@@ -50,6 +50,7 @@ assert.ok(history.includes("Download MP3 from"));
 assert.ok(history.includes("Delete session from"));
 assert.ok(header.includes('aria-label="Start a new session"'));
 assert.ok(header.includes("keeps library and history"));
+assert.ok(header.includes('manual_review_required: "Choose Your Draft"'));
 assert.ok(css.includes(":focus-visible"));
 assert.ok(css.includes("prefers-reduced-motion: reduce"));
 assert.ok(app.includes("const isInputStage = isIdle || isUploading"));

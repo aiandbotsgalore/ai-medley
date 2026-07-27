@@ -1,5 +1,75 @@
 # AI Medley Architect Findings
 
+## 2026-07-26 — Approved autonomous completion audit
+
+- Goal Mode is active for items #3 through #8.
+- The current branch contains a large cohesive uncommitted implementation from
+  the earlier reliability, AI Best Mix, phrase/vocal, and provider-repair work.
+  No tracked or untracked `library/`, `workdir/`, `dist/`, or environment path
+  appears in the Git change set.
+- The approved implementation must extend existing partial capabilities:
+  transition previews and whole-mix audio review already exist; global option
+  generation and novelty checks already exist; finalization already appends
+  `completed_medley` wisdom and candidate manifests already support append-only
+  human `approved` / `changes_requested` evidence.
+- The remaining Phase 3 work is registered preview identity, rendered-seam
+  evaluation, and user playback of the relevant clips—not a duplicate preview
+  renderer or an unbounded provider call per transition.
+- The remaining Phase 4 work is bounded global route discovery and stronger
+  measurable distance across complete plans—not a second arrangement authority.
+- Preference learning must consume explicit append-only human evidence and
+  leave historical wisdom readable. Playback and AI recommendation are not
+  preference signals.
+- Installed `essentia.js` exposes `ChordsDetection`, `ChordsDetectionBeats`,
+  `HPCP`, `Key`, `KeyExtractor`, and `TonalExtractor`, so bounded local
+  time-varying tonal analysis is feasible without adding a cloud dependency.
+
+## 2026-07-26 — Medley intelligence upgrade
+
+- The current analyzer already exposes tempo, beat/downbeat confidence, a
+  whole-track key estimate, spectral descriptors, energy curves, heuristic
+  structural labels, section scores, and a pairwise transition matrix.
+- Hook/emotional/structural roles explicitly remain heuristic proxies in the
+  current contract.
+- `AI Best Mix` currently constructs orders greedily from the best outgoing
+  pairwise edge. It does not optimize the complete journey or explicitly
+  measure distance from prior draft plans.
+- The upgrade will be staged so new optional facts remain backward-compatible
+  with old analyses and no protected session artifact needs migration.
+- The local analyzer is isolated in `src/engine/localAudioAnalysis.ts`; the
+  server route delegates to it. This is safer than adding more signal
+  processing directly to `server.ts`.
+- `LocalAnalysisV2` already stores beats, inferred downbeats, spectral frame
+  summaries, chroma/key, onset density, and structural segments. Phase 1 can
+  derive phrase grids and vocal-activity estimates without adding cloud audio
+  calls.
+- `src/server/analysisContract.ts` binds analyzer/base versions. New fields
+  must be optional for reading legacy library entries, while newly computed
+  analyses should use a new analyzer version/cache key.
+- The active operations contract already guarantees that OpenRouter can choose
+  only registered local sections and that older sessions are immutable; the
+  intelligence upgrade must extend this authority rather than bypass it.
+- `src/engine/localAudioAnalysis.ts` already decodes mono 44.1 kHz PCM and
+  computes FFT frames every 0.5 seconds, so phrase and voice-band features can
+  reuse one decode/FFT pass rather than invoke a second provider or mutate
+  source audio.
+- Current downbeats are inferred from the tempo beat list, and segment
+  alignment currently accepts proximity to any beat. Phrase alignment needs a
+  distinct confidence/fact so it is not overstated as true structural
+  recognition.
+- The honest local vocal path for Phase 1 is a bounded vocal-presence
+  *estimate* from voice-band energy, spectral flatness, tonal concentration,
+  and signal energy. It must expose low-confidence/unknown regions and only
+  penalize vocal-on-vocal blending when both sides have sufficient confidence.
+- Phase 1 data contract will add a four-bar phrase grid (derived from the
+  existing beat grid with capped confidence and phase warnings), per-window
+  vocal-presence estimates, and per-segment summaries. These are facts about
+  the estimator, not claims of lyric or singer recognition.
+- Transition scoring will treat missing/low-confidence vocal information as
+  neutral. A vocal-collision penalty applies only when both overlapping
+  sections are confidently vocal; phrase alignment can raise entry/exit
+  quality but cannot make an otherwise unsafe transition valid.
+
 ## 2026-07-15 — Repository-wide documentation audit
 
 > Current reconciliation note: the active-document defects listed below were

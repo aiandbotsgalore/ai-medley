@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 export const LOCAL_ANALYSIS_SCHEMA_VERSION = "local_audio_analysis_v2";
-export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.1.0";
+export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.2.0";
 export const LOCAL_ANALYSIS_HASH_ALGORITHM = "sha256";
 
 export function hashAnalysisSource(filePath: string) {

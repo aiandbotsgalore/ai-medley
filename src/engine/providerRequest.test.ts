@@ -8,6 +8,12 @@ import {
   extractOpenRouterRoutingAudit,
   parseRetryAfterMs,
 } from "./providerRequest";
+import { SPECIALIST_TOOLS } from "./specialistPayloads";
+import {
+  ArrangementPlanSchema,
+  OPENROUTER_MAX_OUTPUT_TOKENS,
+} from "../types/specialistWorkflow";
+import { z } from "zod";
 
 const unicode = "🎵".repeat(100);
 const openRouter = buildOpenRouterRequest({
@@ -27,6 +33,11 @@ const forcedOpenRouter = buildOpenRouterRequest({
   requiredToolName: "set_design_plan",
 });
 assert.equal(forcedOpenRouter.requestBody.tool_choice, "required");
+assert.equal(
+  forcedOpenRouter.requestBody.max_tokens,
+  OPENROUTER_MAX_OUTPUT_TOKENS,
+  "OpenRouter requests must not reserve the model's full output window",
+);
 assert.equal("parallel_tool_calls" in forcedOpenRouter.requestBody, false);
 assert.equal("provider" in forcedOpenRouter.requestBody, false);
 
@@ -59,6 +70,11 @@ assert.deepEqual(structuredOpenRouter.requestBody.response_format, {
     },
   },
 });
+assert.equal(
+  structuredOpenRouter.requestBody.max_tokens,
+  OPENROUTER_MAX_OUTPUT_TOKENS,
+  "structured recovery uses the same bounded output allowance",
+);
 assert.deepEqual(structuredOpenRouter.requestBody.provider, {
   require_parameters: true,
 });
@@ -67,6 +83,165 @@ assert.deepEqual(structuredOpenRouter.requestBody.plugins, [
 ]);
 assert.equal("tools" in structuredOpenRouter.requestBody, false);
 assert.equal("tool_choice" in structuredOpenRouter.requestBody, false);
+
+const arrangementToolsBeforeProjection = JSON.stringify(SPECIALIST_TOOLS.arrangement);
+const arrangementToolRequest = buildOpenRouterRequest({
+  model: "google/gemini-3.1-pro-preview",
+  temperature: 0.1,
+  messages: [],
+  tools: [...SPECIALIST_TOOLS.arrangement],
+  requiredToolName: "set_design_plan",
+});
+const arrangementToolSchema = (arrangementToolRequest.requestBody.tools as any[])[0]
+  .function.parameters;
+const providerForbiddenKeywords = new Set([
+  "$schema",
+  "const",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "additionalProperties",
+  "maxItems",
+  "minItems",
+  "maxProperties",
+  "minProperties",
+  "maxLength",
+  "minLength",
+  "default",
+]);
+function collectSchemaKeywords(value: unknown, found = new Set<string>()) {
+  if (!value || typeof value !== "object") return found;
+  if (Array.isArray(value)) {
+    for (const item of value) collectSchemaKeywords(item, found);
+    return found;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    found.add(key);
+    if (key === "properties" && child && typeof child === "object") {
+      for (const propertySchema of Object.values(child))
+        collectSchemaKeywords(propertySchema, found);
+    } else {
+      collectSchemaKeywords(child, found);
+    }
+  }
+  return found;
+}
+const arrangementToolKeywords = collectSchemaKeywords(arrangementToolSchema);
+for (const keyword of providerForbiddenKeywords)
+  assert.equal(arrangementToolKeywords.has(keyword), false, `tool schema omits ${keyword}`);
+assert.equal(
+  arrangementToolKeywords.has("additionalProperties"),
+  false,
+  "Gemini tool declarations use the portable function-call subset",
+);
+assert.deepEqual(arrangementToolSchema.properties.schemaVersion, {
+  type: "number",
+  minimum: 1,
+  maximum: 1,
+});
+assert.equal(arrangementToolSchema.properties.arrangementVersion.minimum, 1);
+assert.equal(
+  arrangementToolSchema.properties.arrangementVersion.maximum,
+  Number.MAX_SAFE_INTEGER,
+);
+assert.equal(
+  arrangementToolSchema.properties.transitions.items.properties.duration.minimum,
+  0,
+  "floating exclusive bounds are conservatively represented as inclusive",
+);
+assert.equal(
+  "executionPermissions" in
+    arrangementToolSchema.properties.transitions.items.properties,
+  false,
+  "local correction permissions are not model-authored",
+);
+assert.equal(
+  JSON.stringify(SPECIALIST_TOOLS.arrangement),
+  arrangementToolsBeforeProjection,
+  "provider projection must not weaken or mutate the authoritative schema",
+);
+
+const arrangementStructuredRequest = buildOpenRouterRequest({
+  model: "google/gemini-3.1-pro-preview",
+  temperature: 0.1,
+  messages: [],
+  tools: [],
+  structuredOutput: {
+    name: "set_design_plan",
+    schema: z.toJSONSchema(ArrangementPlanSchema),
+  },
+});
+const arrangementStructuredSchema = (arrangementStructuredRequest.requestBody.response_format as any)
+  .json_schema.schema;
+const arrangementStructuredKeywords = collectSchemaKeywords(arrangementStructuredSchema);
+for (const keyword of providerForbiddenKeywords)
+  assert.equal(
+    arrangementStructuredKeywords.has(keyword),
+    false,
+    `structured schema omits ${keyword}`,
+  );
+assert.equal(
+  arrangementStructuredKeywords.has("additionalProperties"),
+  false,
+  "Gemini structured output uses the same portable provider subset",
+);
+assert.deepEqual(arrangementStructuredSchema.properties.schemaVersion, {
+  type: "number",
+  minimum: 1,
+  maximum: 1,
+});
+assert.equal(
+  "executionPermissions" in
+    arrangementStructuredSchema.properties.transitions.items.properties,
+  false,
+  "structured recovery also excludes local correction permissions",
+);
+assert.equal(
+  ArrangementPlanSchema.safeParse({ schemaVersion: 2 }).success,
+  false,
+  "the unchanged local schema remains authoritative after provider projection",
+);
+
+const googleLiteralProjection = buildOpenRouterRequest({
+  model: "google/test-model",
+  temperature: 0,
+  messages: [],
+  tools: [],
+  structuredOutput: {
+    name: "literal_projection",
+    schema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", const: "arrangement" },
+        index: {
+          type: "integer",
+          exclusiveMinimum: 1.5,
+          exclusiveMaximum: 3.5,
+        },
+      },
+      required: ["kind", "index"],
+      additionalProperties: false,
+    },
+  },
+});
+const googleLiteralSchema = (googleLiteralProjection.requestBody.response_format as any)
+  .json_schema.schema;
+assert.deepEqual(googleLiteralSchema.properties.kind.enum, ["arrangement"]);
+assert.equal(googleLiteralSchema.properties.index.minimum, 2);
+assert.equal(googleLiteralSchema.properties.index.maximum, 3);
+
+const nonGoogleSchema = z.toJSONSchema(ArrangementPlanSchema);
+const nonGoogleProjection = buildOpenRouterRequest({
+  model: "test/non-google-model",
+  temperature: 0,
+  messages: [],
+  tools: [],
+  structuredOutput: { name: "set_design_plan", schema: nonGoogleSchema },
+});
+assert.equal(
+  (nonGoogleProjection.requestBody.response_format as any).json_schema.schema,
+  nonGoogleSchema,
+  "non-Google OpenRouter schemas retain their existing model-specific contract",
+);
 
 const gemini = buildGeminiRequest({
   model: "gemini-test",

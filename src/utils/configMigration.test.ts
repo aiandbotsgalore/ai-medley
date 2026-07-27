@@ -31,6 +31,18 @@ assert.equal(getStartConfigurationError(migrated), null);
 
 const ready = { ...DEFAULT_CONFIG, openrouterApiKey: "openrouter-key" };
 assert.equal(getStartConfigurationError(ready), null);
+assert.equal(ready.automaticStrategy, "all-selected");
+
+const aiBestMix = migrateMedleyConfig({
+  ...DEFAULT_CONFIG,
+  automaticStrategy: "ai-best-mix",
+  aiBestMixMinimumTracks: 4,
+  aiBestMixMaximumTracks: 8,
+  aiBestMixTrackPriorities: { track1: "must", track2: "invalid" as any },
+});
+assert.equal(aiBestMix.automaticStrategy, "ai-best-mix");
+assert.equal(aiBestMix.configVersion, 5);
+assert.deepEqual(aiBestMix.aiBestMixTrackPriorities, { track1: "must" });
 
 const automaticUpgrade = migrateMedleyConfigWithNotices({
   ...DEFAULT_CONFIG,

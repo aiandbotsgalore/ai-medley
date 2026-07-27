@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AUTOMATIC_WORKFLOW_VERSION } from "../types/automaticWorkflowV4";
-import { assertLegalSessionTransition, cancelAutomaticSessionState, readAutomaticIdempotencyResult, readAutomaticSessionState, replayAutomaticSessionIdempotent, transitionAutomaticSessionState, withAutomaticSessionTransaction, writeAutomaticSessionState } from "./automaticSessionState";
+import { assertLegalSessionTransition, cancelAutomaticSessionState, readAutomaticIdempotencyResponse, readAutomaticIdempotencyResult, readAutomaticSessionState, replayAutomaticSessionIdempotent, transitionAutomaticSessionState, withAutomaticSessionTransaction, writeAutomaticSessionState } from "./automaticSessionState";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-medley-v4-state-"));
 const now = "2026-07-13T00:00:00.000Z";
@@ -25,6 +25,10 @@ try {
   assert.doesNotThrow(() => assertLegalSessionTransition("created", "analyzing"));
   assert.doesNotThrow(() =>
     assertLegalSessionTransition("musical_review", "generating_options"),
+  );
+  assert.doesNotThrow(() =>
+    assertLegalSessionTransition("technical_review", "generating_options"),
+    "a technically valid Draft 1 may build Draft 2 when audio review is unavailable",
   );
   assert.doesNotThrow(() =>
     assertLegalSessionTransition("generating_options", "validating_arrangement"),
@@ -113,6 +117,33 @@ try {
     readAutomaticSessionState(root, "session-2")?.idempotencyRecords.length,
     1,
     "a state-changing idempotent operation must record its replay after its transition",
+  );
+  writeAutomaticSessionState(root, { ...base, sessionId: "session-3" }, -1);
+  const committedDesign = {
+    success: true,
+    design: {
+      schemaVersion: "medley_design_v1",
+      tracks: [{ id: "a" }, { id: "b" }],
+      userConstraints: { targetDurationMinutes: 10 },
+    },
+  };
+  await replayAutomaticSessionIdempotent({
+    workDir: root,
+    sessionId: "session-3",
+    operation: "session_creation",
+    key: "session-3:session-creation",
+    request: { selectedTrackIds: ["a", "b"] },
+    execute: async () => committedDesign,
+  });
+  assert.deepEqual(
+    readAutomaticIdempotencyResponse({
+      workDir: root,
+      sessionId: "session-3",
+      operation: "session_creation",
+      key: "session-3:session-creation",
+    }),
+    committedDesign,
+    "resume can read the exact committed design without fabricating the original request",
   );
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
 console.log("automaticSessionState tests passed");

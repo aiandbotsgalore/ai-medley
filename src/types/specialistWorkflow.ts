@@ -44,6 +44,12 @@ export const PROVIDER_REQUEST_TIMEOUT_MS = 120_000;
 export const MAX_PROVIDER_REQUEST_BYTES = 100 * 1024;
 export const MAX_PROVIDER_ESTIMATED_TOKENS = 24_000;
 export const PROVIDER_REGRESSION_TARGET_TOKENS = 16_000;
+// OpenRouter otherwise treats an omitted output limit as the model maximum.
+// Gemini 3.1 Pro exposes a 65,536-token maximum, which can make OpenRouter
+// reject a small arrangement before inference when the key cannot reserve the
+// full theoretical response. Structured medley artifacts fit comfortably
+// within this explicit ceiling.
+export const OPENROUTER_MAX_OUTPUT_TOKENS = 8_192;
 
 const Id = z.string().trim().min(1).max(200);
 const ShortText = z.string().trim().max(2_000);
@@ -291,6 +297,7 @@ export const AutomaticWorkflowCheckpointSchema = z.strictObject({
   workflowVersion: z.union([z.literal(3), z.literal(4)]).optional(),
   sessionId: Id,
   workflowMode: z.literal("automatic"),
+  automaticStrategy: z.enum(["all-selected", "ai-best-mix"]).optional(),
   stage: z.enum(WORKFLOW_STAGES),
   activeRole: z.enum(["context", "arrangement", "production"]).nullable(),
   activeModel: z.string().trim().min(1).max(300).nullable(),
@@ -301,6 +308,7 @@ export const AutomaticWorkflowCheckpointSchema = z.strictObject({
   selectedTrackIds: z.array(Id).min(2).max(25).optional(),
   projectBrief: ProjectBriefSchema.nullable(),
   arrangementPlan: ArrangementPlanSchema.nullable(),
+  arrangementHistory: z.array(ArrangementPlanSchema).max(MAX_COMPLETE_CANDIDATES).optional(),
   executionReport: ExecutionReportSchema.nullable(),
   currentCandidate: RenderCandidateSchema.nullable(),
   qualityReview: QualityReviewSchema.nullable(),

@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ListMusic, Sparkles, X } from "lucide-react";
 import { SERVER_MANAGED_API_KEY } from "../constants/provider";
+import type { LibraryFile } from "./LibrarySidebar";
 
 interface ConfigPanelProps {
   config: MedleyConfig;
+  library?: LibraryFile[];
+  selectedTrackIds?: string[];
   onUpdate: (c: MedleyConfig) => void;
   onClose: () => void;
 }
@@ -11,10 +14,16 @@ interface ConfigPanelProps {
 export type ProviderId = "gemini" | "openrouter";
 export type AudioAnalysisMode = "local" | "clips" | "ask" | "cloud";
 export type ModelMode = "automatic" | "manual";
+export type AutomaticStrategy = "all-selected" | "ai-best-mix";
+export type AiBestMixTrackPriority = "must" | "prefer" | "optional";
 
 export interface MedleyConfig {
-  configVersion: 4;
+  configVersion: 5;
   modelMode: ModelMode;
+  automaticStrategy: AutomaticStrategy;
+  aiBestMixMinimumTracks: number;
+  aiBestMixMaximumTracks: number;
+  aiBestMixTrackPriorities: Record<string, AiBestMixTrackPriority>;
   provider: ProviderId;
   model: string;
   geminiApiKey: string;
@@ -32,8 +41,12 @@ export interface MedleyConfig {
 }
 
 export const DEFAULT_CONFIG: MedleyConfig = {
-  configVersion: 4,
+  configVersion: 5,
   modelMode: "automatic",
+  automaticStrategy: "all-selected",
+  aiBestMixMinimumTracks: 3,
+  aiBestMixMaximumTracks: 10,
+  aiBestMixTrackPriorities: {},
   provider: "openrouter",
   model: "google/gemini-3.1-pro-preview",
   geminiApiKey: "",
@@ -198,6 +211,8 @@ const ANALYSIS_MODES = [
 
 export default function ConfigPanel({
   config,
+  library = [],
+  selectedTrackIds = [],
   onUpdate,
   onClose,
 }: ConfigPanelProps) {
@@ -277,6 +292,7 @@ export default function ConfigPanel({
     setLocal(next);
     onUpdate(next);
   };
+  const selectedTracks = library.filter((track) => selectedTrackIds.includes(track.id));
 
   const saveOpenRouterKey = async () => {
     const apiKey = local.openrouterApiKey.trim();
@@ -384,6 +400,95 @@ export default function ConfigPanel({
               Automatic review sends the rendered candidate to Gemini. If it finds a problem, only the affected transition previews are sent for follow-up; original library tracks stay local.
             </p>
           </div>
+        )}
+
+        {local.modelMode === "automatic" && (
+          <section className="mb-5" aria-labelledby="automatic-workflow-heading">
+            <div id="automatic-workflow-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-[#999]">
+              Automatic workflow
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Automatic workflow">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={local.automaticStrategy === "all-selected"}
+                onClick={() => update({ automaticStrategy: "all-selected" })}
+                className={`min-h-[112px] rounded-xl border p-4 text-left transition ${local.automaticStrategy === "all-selected" ? "border-[#52E7F2]/70 bg-[#52E7F2]/[0.07] text-white" : "border-white/10 bg-[#0A0A0A] text-[#A8B1B4] hover:border-white/25"}`}
+              >
+                <ListMusic className="h-5 w-5 text-[#52E7F2]" />
+                <span className="mt-3 block text-sm font-semibold">Automatic</span>
+                <span className="mt-1 block text-[10px] leading-4 text-[#818B8F]">Uses every track you select and finds the safest complete arrangement.</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={local.automaticStrategy === "ai-best-mix"}
+                onClick={() => update({ automaticStrategy: "ai-best-mix" })}
+                className={`relative min-h-[112px] overflow-hidden rounded-xl border p-4 text-left transition ${local.automaticStrategy === "ai-best-mix" ? "border-[#F7B955]/75 bg-[#F7B955]/[0.08] text-white" : "border-white/10 bg-[#0A0A0A] text-[#A8B1B4] hover:border-white/25"}`}
+              >
+                <span aria-hidden="true" className="absolute right-0 top-0 h-14 w-24 bg-[radial-gradient(circle_at_top_right,rgba(247,185,85,0.2),transparent_65%)]" />
+                <Sparkles className="h-5 w-5 text-[#F7B955]" />
+                <span className="mt-3 block text-sm font-semibold">AI Best Mix</span>
+                <span className="mt-1 block text-[10px] leading-4 text-[#918A7D]">Treats your selection as a pool, chooses the strongest musical subset, and aims for three distinct drafts.</span>
+              </button>
+            </div>
+
+            {local.automaticStrategy === "ai-best-mix" && (
+              <div className="mt-3 rounded-xl border border-[#F7B955]/20 bg-[#100E0A] p-4">
+                <p className="text-[10px] leading-5 text-[#B7AA94]">
+                  Unchecked library tracks are excluded. For selected tracks, tell the curator what it may leave out.
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <label className="text-[10px] text-[#AAA]">
+                    Minimum tracks
+                    <input
+                      type="number"
+                      min={2}
+                      max={Math.max(2, selectedTracks.length)}
+                      value={local.aiBestMixMinimumTracks}
+                      onChange={(event) => update({ aiBestMixMinimumTracks: Math.max(2, Number(event.target.value) || 2) })}
+                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[#F7B955]/70 focus:outline-none"
+                    />
+                  </label>
+                  <label className="text-[10px] text-[#AAA]">
+                    Maximum tracks
+                    <input
+                      type="number"
+                      min={2}
+                      max={Math.max(2, selectedTracks.length)}
+                      value={local.aiBestMixMaximumTracks}
+                      onChange={(event) => update({ aiBestMixMaximumTracks: Math.max(2, Number(event.target.value) || 2) })}
+                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[#F7B955]/70 focus:outline-none"
+                    />
+                  </label>
+                </div>
+                {selectedTracks.length > 0 && (
+                  <div className="mt-4 space-y-2" aria-label="AI Best Mix track priorities">
+                    {selectedTracks.map((track) => (
+                      <label key={track.id} className="grid min-h-11 grid-cols-[1fr_108px] items-center gap-3 rounded-lg border border-white/[0.07] bg-black/20 px-3">
+                        <span className="truncate text-[10px] text-[#C9C1B4]" title={track.originalName}>{track.originalName}</span>
+                        <select
+                          aria-label={`${track.originalName} priority`}
+                          value={local.aiBestMixTrackPriorities[track.id] ?? "optional"}
+                          onChange={(event) => update({
+                            aiBestMixTrackPriorities: {
+                              ...local.aiBestMixTrackPriorities,
+                              [track.id]: event.target.value as AiBestMixTrackPriority,
+                            },
+                          })}
+                          className="min-h-9 rounded-md border border-white/15 bg-[#111] px-2 text-[10px] text-[#D8D0C3] focus:border-[#F7B955]/70 focus:outline-none"
+                        >
+                          <option value="must">Must include</option>
+                          <option value="prefer">Prefer</option>
+                          <option value="optional">Optional</option>
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
         )}
 
         {local.modelMode === "manual" && (

@@ -4,7 +4,13 @@ import type { ProviderId } from "./ConfigPanel";
 import type { SpecialistRole } from "../types/specialistWorkflow";
 
 interface HeaderProps {
-  status: "idle" | "uploading" | "running" | "completed" | "error";
+  status:
+    | "idle"
+    | "uploading"
+    | "running"
+    | "manual_review_required"
+    | "completed"
+    | "error";
   provider: ProviderId;
   currentModel?: string;
   currentRole?: SpecialistRole | null;
@@ -18,6 +24,7 @@ const statusLabels: Record<string, string> = {
   running: "Autonomous Logic Active",
   idle: "System Ready",
   uploading: "Ingesting Material",
+  manual_review_required: "Choose Your Draft",
   completed: "Task Completed",
   error: "System Error",
 };

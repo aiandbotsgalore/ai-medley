@@ -79,13 +79,49 @@ try {
   assert.ok(result.analysis.localAnalysisV2.spectral.rolloffHz.average > 0);
   assert.ok(result.analysis.localAnalysisV2.spectral.brightness.confidence > 0);
   assert.ok(result.analysis.localAnalysisV2.onsets.densityPerMinute >= 0);
+  assert.ok(
+    Array.isArray(result.analysis.localAnalysisV2.phraseGrid.boundaries),
+  );
+  assert.ok(
+    result.analysis.localAnalysisV2.phraseGrid.boundaries.every(
+      (boundary) =>
+        Number.isFinite(boundary.timeSec) &&
+        boundary.timeSec >= 0 &&
+        boundary.timeSec <= result.analysis.duration &&
+        boundary.confidence >= 0 &&
+        boundary.confidence <= 1,
+    ),
+  );
+  assert.ok(result.analysis.localAnalysisV2.vocalActivity.windows.length > 0);
+  assert.ok(
+    result.analysis.localAnalysisV2.vocalActivity.windows.every(
+      (window) =>
+        window.startSec >= 0 &&
+        window.endSec > window.startSec &&
+        window.endSec <= result.analysis.duration &&
+        window.presenceProbability >= 0 &&
+        window.presenceProbability <= 1 &&
+        window.confidence >= 0 &&
+        window.confidence <= 1 &&
+        ["likely_vocal", "likely_instrumental", "unknown"].includes(
+          window.state,
+        ),
+    ),
+  );
   assert.ok(result.analysis.localAnalysisV2.segments.length > 0);
   assert.ok(
     result.analysis.localAnalysisV2.segments.every(
       (segment) =>
         segment.startSec >= 0 &&
         segment.endSec > segment.startSec &&
-        segment.endSec <= result.analysis.duration,
+        segment.endSec <= result.analysis.duration &&
+        typeof segment.phraseAligned === "boolean" &&
+        segment.phraseBoundaryConfidence >= 0 &&
+        segment.phraseBoundaryConfidence <= 1 &&
+        segment.vocalPresenceProbability >= 0 &&
+        segment.vocalPresenceProbability <= 1 &&
+        segment.vocalConfidence >= 0 &&
+        segment.vocalConfidence <= 1,
     ),
   );
   assert.ok(
@@ -102,8 +138,22 @@ try {
     ),
   );
   assert.ok(
+    result.medleyIntelligence.localFacts.some(
+      (fact) => fact.name === "phrase_grid",
+    ),
+  );
+  assert.ok(
+    result.medleyIntelligence.localFacts.some(
+      (fact) => fact.name === "vocal_presence_estimate",
+    ),
+  );
+  assert.ok(
     result.medleyIntelligence.sectionScores.every(
-      (score) => typeof score.scores.beatAlignment === "number",
+      (score) =>
+        typeof score.scores.beatAlignment === "number" &&
+        typeof score.scores.phraseAlignment === "number" &&
+        typeof score.scores.vocalPresence === "number" &&
+        typeof score.scores.vocalConfidence === "number",
     ),
   );
   assert.ok(JSON.stringify(result.analysis.localAnalysisV2).length < 500_000);

@@ -66,6 +66,7 @@ and a v3 checkpoint is preserved rather than resumed as v4.
 - Mode: **Automatic Specialist Team**.
 - Provider: OpenRouter through the local server.
 - Local audio analysis.
+- Local phrase-grid inference and confidence-gated vocal-presence estimation.
 - Style: smooth transitions.
 - Target: 10 minutes; crossfade: 5 seconds.
 - Manual capability: `contained`.
@@ -95,18 +96,48 @@ The remaining constrained provider decisions use the fixed roster:
 | Arrangement and whole-mix audio review | `google/gemini-3.1-pro-preview` via OpenRouter |
 | Targeted transition-clip review after a rejection | `google/gemini-3.5-flash` via OpenRouter |
 
-The whole-mix approval has no silent model fallback. Provider text requests are rejected before network access above 100 KiB or 24,000 estimated tokens, with a 16,000-token regression target. One bounded transport retry handles HTTP 429 or 503 and may honor at most 60 seconds of `Retry-After`.
+The whole-mix approval has no silent model fallback. Provider text requests are rejected before network access above 100 KiB or 24,000 estimated input tokens, with a 16,000-token regression target. OpenRouter text responses are explicitly limited to 8,192 tokens in both the client request and server proxy so the provider never reserves a model's much larger theoretical output window for a compact arrangement artifact. One bounded transport retry handles HTTP 429 or 503 and may honor at most 60 seconds of `Retry-After`.
 
 After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
 
-Automatic v4 renders an initial candidate and, after it passes the local and
-whole-mix checks, requests one distinct, constrained arrangement option for
-side-by-side human comparison. It never promotes either draft automatically.
+Automatic v4 renders an initial candidate and requests one distinct,
+constrained arrangement option for side-by-side human comparison after it
+passes the local and whole-mix checks. If the first candidate passes local
+technical verification but its OpenRouter audio review is unavailable, the
+workflow still attempts that constrained comparison option; an unavailable AI
+listener must not, by itself, reduce Candidate Review to one draft. It never
+promotes either draft automatically.
 Targeted corrections may use only the remaining candidate capacity, up to the
 hard limit of three preserved drafts. The server offers exact, versioned
 correction presets; the provider can select one offered preset for one named
 transition but cannot invent timestamps, change several transitions, or repeat
 an identical plan. Every earlier candidate remains registered and visible.
+
+### AI Best Mix alternative
+
+Configuration exposes **AI Best Mix** as a separate automatic strategy. The
+default **Automatic** strategy is unchanged and continues to use every selected
+track. In AI Best Mix, checked library tracks form a candidate pool; unchecked
+tracks are excluded, while each pooled track may be marked Must include,
+Prefer, or Optional. Minimum and maximum subset sizes are explicit controls.
+
+Local analysis builds bounded, connected subset/order options using measured
+tempo, phrase alignment, confidence-gated vocal collision risk, key confidence,
+energy, transition compatibility, and risk. OpenRouter
+must choose exactly one of those complete options through the required
+`select_ai_best_mix` tool (or the existing strict JSON-Schema recovery path);
+it cannot add, remove, or reorder IDs. Only the chosen subset is then registered
+as the new automatic session, so the existing authority, rendering, review,
+candidate-preservation, and finalization contracts remain unchanged.
+
+AI Best Mix aims to fill the three-draft limit with materially different safe
+arrangements. Its local option menu represents smooth journey, dynamic arc,
+and tasteful contrast objectives. A later draft must change the track order,
+multiple handoffs, or a clearly audible section/timeline/transition character;
+notes-only and near-duplicate plans are rejected. Arrangement history is stored
+in the checkpoint so resume cannot unknowingly repeat an earlier draft. If
+three safe distinct plans do not exist, every completed draft is preserved and
+the workflow explains that it could not create another option.
 
 ## Candidate Review and completion truth
 
@@ -125,6 +156,19 @@ was interrupted. It is also restored automatically on startup. The screen:
   approval before a technically valid draft can be promoted; and
 - resumes an interrupted finalization without rerendering or duplicating the
   approval.
+
+When an interrupted Automatic session resumes, the browser reads the exact
+design authority committed with the original session-creation response. It
+does not resubmit that operation using current UI settings, so later
+configuration changes cannot collide with the original idempotency key or
+silently redesign the interrupted session.
+The resumed run also claims the checkpoint with a sequence newer than the
+previous browser owner. This lets a reload continue saving progress while
+delayed writes from the superseded tab remain rejected as stale.
+If a candidate was registered just before the browser stopped, resume
+reconciles the checkpoint with the durable manifest and continues technical or
+musical review from that immutable MP3. It does not render the same arrangement
+again.
 
 The UI reports **Final MP3 created successfully** only when the finalization
 journal is complete, the promoted bytes match the selected registered

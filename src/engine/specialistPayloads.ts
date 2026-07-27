@@ -24,7 +24,7 @@ export const SPECIALIST_SYSTEM_PROMPTS = {
   context:
     "You are the context specialist in a staged music-medley workflow. Return results only by calling submit_project_brief. Use only supplied IDs and facts.",
   arrangement:
-    "You are the arrangement specialist in a staged music-medley workflow. Return results only by calling set_design_plan. Use only supplied IDs and timestamps.",
+    "You are the arrangement specialist in a staged music-medley workflow. Return results only by calling set_design_plan. Choose one supplied validatedArrangementOption and copy its plan exactly. Never combine options or change IDs, order, transitions, timestamps, durations, or styles.",
   qualityReview:
     "You are the quality-review specialist in a staged music-medley workflow. Return results only by calling submit_quality_review. Review only the supplied candidate facts.",
   production:
@@ -94,6 +94,74 @@ export const SPECIALIST_TOOLS = {
 const uniqueLimited = (values: string[], limit: number) =>
   [...new Set(values.filter(Boolean))].slice(0, limit);
 
+const MAX_REPAIR_ISSUES = 20;
+const MAX_REPAIR_ISSUE_CHARS = 500;
+const MAX_REPAIR_VALIDATED_OPTIONS = 3;
+
+export function compactSpecialistRepairIssues(issues: string[]) {
+  return uniqueLimited(
+    issues.map((issue) =>
+      String(issue).replace(/\s+/g, " ").trim().slice(0, MAX_REPAIR_ISSUE_CHARS),
+    ),
+    MAX_REPAIR_ISSUES,
+  );
+}
+
+function compactValidatedArrangementSelection(stageData: unknown): unknown {
+  if (!stageData || typeof stageData !== "object" || Array.isArray(stageData))
+    return stageData;
+
+  const value = stageData as Record<string, unknown>;
+  if (
+    Array.isArray(value.validatedArrangementOptions) &&
+    value.validatedArrangementOptions.length
+  ) {
+    return {
+      task: value.task,
+      selectionRules: Array.isArray(value.selectionRules)
+        ? value.selectionRules.slice(0, 6)
+        : [],
+      // Repair needs a small menu of already valid complete plans, not the
+      // repeated project brief, strategies, and every originally offered
+      // option. Three choices preserve musical choice while bounding size.
+      validatedArrangementOptions: value.validatedArrangementOptions.slice(
+        0,
+        MAX_REPAIR_VALIDATED_OPTIONS,
+      ),
+    };
+  }
+
+  const nestedStageData = compactValidatedArrangementSelection(value.stageData);
+  if (nestedStageData !== value.stageData) {
+    return {
+      task: value.task,
+      baseline: value.baseline,
+      stageData: nestedStageData,
+    };
+  }
+  return stageData;
+}
+
+export function buildSpecialistRepairPrompt(input: {
+  toolName: string;
+  originalPrompt: string;
+  issues: string[];
+}) {
+  let stageData: unknown;
+  try {
+    stageData = JSON.parse(input.originalPrompt);
+  } catch {
+    stageData = { originalPrompt: input.originalPrompt };
+  }
+  return JSON.stringify({
+    task:
+      `Repair the ${input.toolName} artifact and call ${input.toolName} again. ` +
+      "Choose one supplied complete option and copy it exactly when validated options are present.",
+    stageData: compactValidatedArrangementSelection(stageData),
+    repairErrors: compactSpecialistRepairIssues(input.issues),
+  });
+}
+
 export function buildContextStageData(
   design: MedleyDesignPayload,
   projectId: string,
@@ -155,6 +223,12 @@ export function buildContextStageData(
 export function buildArrangementStageData(
   projectBrief: ProjectBrief,
   design: MedleyDesignPayload,
+  validatedOptions: ReadonlyArray<{
+    optionId: string;
+    estimatedDurationSec: number;
+    score: number;
+    plan: ArrangementPlan;
+  }> = [],
 ) {
   const pairBest = new Map<
     string,
@@ -198,7 +272,19 @@ export function buildArrangementStageData(
     }
   }
   return {
-    task: "Create one exact, musically coherent arrangement using only supplied transition candidates. Copy every selected candidate ID, track, section, and timestamp exactly. Meet the requested target duration within 10 percent before rendering.",
+    task: validatedOptions.length
+      ? "Choose the most musically intentional complete validatedArrangementOption for this medley: favor a compelling opening, a purposeful energy journey, and a satisfying ending. Call set_design_plan with that option's plan object copied exactly. Do not synthesize, repair, combine, reorder, or edit any plan field."
+      : "Create one exact, musically coherent arrangement using only supplied transition candidates. Copy every selected candidate ID, track, section, and timestamp exactly. Meet the requested target duration within 10 percent before rendering.",
+    selectionRules: validatedOptions.length
+      ? [
+          "Choose exactly one validatedArrangementOption.",
+          "Pass the chosen option.plan object to set_design_plan without changing any field.",
+          "Do not combine transitions or orderedTrackIds from different options.",
+          "Every option already passed local authority, timeline, target-duration, and track-balance validation.",
+          "The supplied options intentionally include contrasting safe musical paths; choose one coherent journey, not merely the highest individual transition score.",
+        ]
+      : [],
+    validatedArrangementOptions: validatedOptions,
     projectBrief: {
       ...projectBrief,
       trackSummaries: projectBrief.trackSummaries.map((track) => ({
@@ -207,7 +293,7 @@ export function buildArrangementStageData(
       })),
       warnings: uniqueLimited(projectBrief.warnings, 8),
     },
-    transitionCandidates: [...selected.values()].map((transition) => ({
+    transitionCandidates: (validatedOptions.length ? [] : [...selected.values()]).map((transition) => ({
       transitionCandidateId: createTransitionCandidateAuthority(transition),
       fromTrackId: transition.fromTrackId,
       toTrackId: transition.toTrackId,

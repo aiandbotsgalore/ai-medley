@@ -1,6 +1,7 @@
 import {
   MAX_PROVIDER_ESTIMATED_TOKENS,
   MAX_PROVIDER_REQUEST_BYTES,
+  OPENROUTER_MAX_OUTPUT_TOKENS,
 } from "../types/specialistWorkflow";
 
 export type ProviderMessageCategory =
@@ -142,6 +143,122 @@ function measureValue(value: unknown) {
   return measureSerialized(JSON.stringify(value));
 }
 
+/**
+ * OpenRouter accepts OpenAI-shaped tool and structured-output envelopes, but
+ * the selected upstream still validates schemas against its own supported
+ * subset. OpenRouter's Google translation uses Gemini's legacy `Schema`
+ * message, whose item/length/property bounds are protobuf int64 strings rather
+ * than the JSON numbers required by standard JSON Schema. Forwarding Zod's
+ * numeric forms makes Google reject the whole request as INVALID_ARGUMENT.
+ *
+ * Keep the full Zod schema as the local authority. This projection is only the
+ * provider-facing hint, deliberately limited to the common OpenRouter/Gemini
+ * subset. Transport-unsafe int64/default hints are omitted, unsupported
+ * literals and exclusive integer bounds are translated to equivalent supported
+ * numeric constraints, and exact validation still happens locally before
+ * rendering.
+ */
+function toGoogleOpenRouterSchema(
+  value: unknown,
+  omitProperties: ReadonlySet<string> = new Set(),
+): unknown {
+  if (typeof value === "boolean" || value === null) return value;
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value))
+    return value.map((item) => toGoogleOpenRouterSchema(item, omitProperties));
+
+  const input = value as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  for (const key of [
+    "type",
+    "format",
+    "title",
+    "description",
+    "nullable",
+    "enum",
+    "required",
+    "pattern",
+    "example",
+    "propertyOrdering",
+    "minimum",
+    "maximum",
+  ] as const) {
+    if (input[key] !== undefined) output[key] = input[key];
+  }
+  if (input.properties && typeof input.properties === "object") {
+    output.properties = Object.fromEntries(
+      Object.entries(input.properties as Record<string, unknown>)
+        .filter(([key]) => !omitProperties.has(key))
+        .map(([key, child]) => [
+          key,
+          toGoogleOpenRouterSchema(child, omitProperties),
+        ]),
+    );
+  }
+  if (input.items !== undefined)
+    output.items = toGoogleOpenRouterSchema(input.items, omitProperties);
+  if (Array.isArray(input.anyOf))
+    output.anyOf = input.anyOf.map((item) =>
+      toGoogleOpenRouterSchema(item, omitProperties),
+    );
+
+  if (typeof input.const === "number") {
+    output.minimum = input.const;
+    output.maximum = input.const;
+  } else if (typeof input.const === "string") {
+    output.enum = [input.const];
+  }
+
+  const integerSchema = input.type === "integer";
+  if (typeof input.exclusiveMinimum === "number") {
+    const supportedMinimum = integerSchema
+      ? Math.floor(input.exclusiveMinimum) + 1
+      : input.exclusiveMinimum;
+    output.minimum = typeof output.minimum === "number"
+      ? Math.max(output.minimum, supportedMinimum)
+      : supportedMinimum;
+  }
+  if (typeof input.exclusiveMaximum === "number") {
+    const supportedMaximum = integerSchema
+      ? Math.ceil(input.exclusiveMaximum) - 1
+      : input.exclusiveMaximum;
+    output.maximum = typeof output.maximum === "number"
+      ? Math.min(output.maximum, supportedMaximum)
+      : supportedMaximum;
+  }
+  return output;
+}
+
+function toGoogleOpenRouterTool(
+  tool: unknown,
+  omitProperties: ReadonlySet<string>,
+): unknown {
+  if (!tool || typeof tool !== "object" || Array.isArray(tool)) return tool;
+  const wrapper = tool as Record<string, any>;
+  if (wrapper.function && typeof wrapper.function === "object") {
+    return {
+      ...wrapper,
+      function: {
+        ...wrapper.function,
+        parameters: toGoogleOpenRouterSchema(
+          wrapper.function.parameters ?? { type: "object" },
+          omitProperties,
+        ),
+      },
+    };
+  }
+  if (wrapper.parameters !== undefined) {
+    return {
+      ...wrapper,
+      parameters: toGoogleOpenRouterSchema(
+        wrapper.parameters,
+        omitProperties,
+      ),
+    };
+  }
+  return tool;
+}
+
 function isWithinRequestLimits(
   total: { utf8Bytes: number; estimatedTokens: number },
   breakdown: ProviderRequestBreakdown,
@@ -170,6 +287,28 @@ export function buildOpenRouterRequest(input: {
    */
   structuredOutput?: { name: string; schema: unknown };
 }): BuiltProviderRequest {
+  const needsGoogleSchemaProjection = input.model.startsWith("google/");
+  const structuredOutputName = input.structuredOutput?.name;
+  const omittedProviderProperties =
+    input.requiredToolName === "set_design_plan" ||
+    structuredOutputName === "set_design_plan"
+      ? new Set(["executionPermissions"])
+      : new Set<string>();
+  const providerTools = input.requiredToolName && needsGoogleSchemaProjection
+    ? input.tools.map((tool) =>
+        toGoogleOpenRouterTool(tool, omittedProviderProperties),
+      )
+    : input.tools;
+  const providerStructuredOutput =
+    input.structuredOutput && needsGoogleSchemaProjection
+    ? {
+        ...input.structuredOutput,
+        schema: toGoogleOpenRouterSchema(
+          input.structuredOutput.schema,
+          omittedProviderProperties,
+        ),
+      }
+    : input.structuredOutput;
   const toolChoice = input.structuredOutput
     ? undefined
     : input.requiredToolName
@@ -181,6 +320,7 @@ export function buildOpenRouterRequest(input: {
   const requestBody = {
     model: input.model,
     temperature: input.temperature,
+    max_tokens: OPENROUTER_MAX_OUTPUT_TOKENS,
     messages: input.messages.map((item) => item.message),
     ...(input.structuredOutput
       ? {
@@ -189,7 +329,7 @@ export function buildOpenRouterRequest(input: {
             json_schema: {
               name: input.structuredOutput.name,
               strict: true,
-              schema: input.structuredOutput.schema,
+              schema: providerStructuredOutput?.schema,
             },
           },
           // Never route a structured-output request to an endpoint that
@@ -201,7 +341,7 @@ export function buildOpenRouterRequest(input: {
           plugins: [{ id: "response-healing" }],
         }
       : {
-          tools: input.tools,
+          tools: providerTools,
           tool_choice: toolChoice,
         }),
   };
@@ -214,13 +354,14 @@ export function buildOpenRouterRequest(input: {
   const breakdown: ProviderRequestBreakdown = {
     systemPrompt: measureValue(messagesByCategory("systemPrompt")),
     stageData: measureValue(messagesByCategory("stageData")),
-    toolSchemas: measureValue(input.structuredOutput ?? input.tools),
+    toolSchemas: measureValue(providerStructuredOutput ?? providerTools),
     messageHistory: measureValue(messagesByCategory("messageHistory")),
     toolResults: measureValue(messagesByCategory("toolResults")),
     repairErrors: measureValue(messagesByCategory("repairErrors")),
     requestEnvelope: measureValue({
       model: input.model,
       temperature: input.temperature,
+      max_tokens: OPENROUTER_MAX_OUTPUT_TOKENS,
       ...(input.structuredOutput
         ? {
             response_format: {

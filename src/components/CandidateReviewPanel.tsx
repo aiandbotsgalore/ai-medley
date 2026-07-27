@@ -229,7 +229,7 @@ export default function CandidateReviewPanel({
         <header className="mx-auto max-w-4xl text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#52E7F2]/20 bg-[#52E7F2]/[0.06] px-3 py-1.5 text-xs font-medium text-[#8DEBF1]">
             <Headphones className="h-3.5 w-3.5" />
-            {projection.candidateCount} of {projection.maximumCandidates} draft{projection.candidateCount === 1 ? "" : "s"} ready
+            {projection.candidateCount} draft{projection.candidateCount === 1 ? "" : "s"} ready · Up to {projection.maximumCandidates} options
           </div>
           <h2
             id="candidate-review-title"

@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import {
+  DETERMINISTIC_DESIGN_ALGORITHM_VERSION,
+  calculateAutomaticTransitionBudget,
   canonicalJson,
   createDesignHash,
   createDesignSnapshotV4,
   createTransitionCandidateIdV4,
 } from "./automaticDesignV4";
+
+assert.equal(DETERMINISTIC_DESIGN_ALGORITHM_VERSION, "automatic-v4-design-2");
+assert.equal(calculateAutomaticTransitionBudget(2), 32);
+assert.equal(calculateAutomaticTransitionBudget(8), 35);
+assert.equal(calculateAutomaticTransitionBudget(25), 120);
 
 assert.equal(canonicalJson({ b: [2, { z: 1, a: 2 }], a: 1 }), canonicalJson({ a: 1, b: [2, { a: 2, z: 1 }] }));
 assert.equal(

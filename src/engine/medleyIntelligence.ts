@@ -7,6 +7,8 @@ export type MedleyFactName =
   | "tempo_estimate"
   | "beat_grid"
   | "beat_aligned_section"
+  | "phrase_grid"
+  | "vocal_presence_estimate"
   | "key_estimate"
   | "spectral_centroid"
   | "spectral_rolloff"
@@ -29,6 +31,8 @@ export type SectionLabel =
   | "finale_candidate"
   | "transition_safe_zone"
   | "beat_aligned_candidate"
+  | "phrase_aligned_candidate"
+  | "instrumental_transition_candidate"
   | "risky_section"
   | "uncertain_section";
 
@@ -95,6 +99,9 @@ export interface SectionScore {
     finalePotential: number;
     beatAlignment?: number;
     downbeatConfidence?: number;
+    phraseAlignment?: number;
+    vocalPresence?: number;
+    vocalConfidence?: number;
     harmonicStability?: number;
     spectralContrast?: number;
     grooveContinuity?: number;
@@ -144,6 +151,8 @@ export interface TransitionScore {
     entryStrength: number;
     harmonicCompatibility?: number;
     beatAlignment?: number;
+    phraseAlignment?: number;
+    vocalCollisionRisk?: number;
     grooveContinuity?: number;
     spectralContrast?: number;
     transitionShockRisk?: number;
@@ -262,11 +271,35 @@ export interface BasicLocalAnalysis {
       downbeats?: number[];
       warnings?: string[];
     };
+    phraseGrid?: {
+      meterBeats?: number;
+      phraseBars?: number;
+      confidence?: number;
+      boundaries?: Array<{
+        timeSec: number;
+        barIndex?: number;
+        phraseIndex?: number;
+        confidence?: number;
+      }>;
+      warnings?: string[];
+    };
     onsets?: {
       times?: number[];
       strongTimes?: number[];
       densityPerMinute?: number;
       confidence?: number;
+      warnings?: string[];
+    };
+    vocalActivity?: {
+      method?: string;
+      confidence?: number;
+      windows?: Array<{
+        startSec: number;
+        endSec: number;
+        presenceProbability: number;
+        confidence: number;
+        state: "likely_vocal" | "likely_instrumental" | "unknown";
+      }>;
       warnings?: string[];
     };
     spectral?: {
@@ -290,6 +323,12 @@ export interface BasicLocalAnalysis {
       reason: string;
       beatAligned: boolean;
       nearestBeatSec: number | null;
+      phraseAligned?: boolean;
+      nearestPhraseBoundarySec?: number | null;
+      phraseBoundaryConfidence?: number;
+      vocalPresenceProbability?: number;
+      vocalConfidence?: number;
+      vocalState?: "likely_vocal" | "likely_instrumental" | "unknown";
       energy: number;
       spectralBrightness: number;
       onsetDensity: number;
@@ -449,6 +488,53 @@ function sectionPeak(
     Math.ceil((section.endSec / duration) * curve.length),
   );
   return normalizeEnergy(Math.max(...curve.slice(startIndex, endIndex), 0));
+}
+
+function sectionPhraseSummary(
+  v2: BasicLocalAnalysis["localAnalysisV2"],
+  section: Pick<SectionCandidate, "startSec" | "endSec">,
+) {
+  const boundaries = v2?.phraseGrid?.boundaries || [];
+  const confidence = clamp01(v2?.phraseGrid?.confidence ?? 0);
+  if (!boundaries.length || confidence <= 0) {
+    return { alignment: 0.35, confidence: 0 };
+  }
+  const distance = Math.min(
+    ...boundaries.flatMap((boundary) => [
+      Math.abs(boundary.timeSec - section.startSec),
+      Math.abs(boundary.timeSec - section.endSec),
+    ]),
+  );
+  return {
+    alignment: clamp01((1 - distance / 1.5) * confidence + 0.2),
+    confidence,
+  };
+}
+
+function sectionVocalSummary(
+  v2: BasicLocalAnalysis["localAnalysisV2"],
+  section: Pick<SectionCandidate, "startSec" | "endSec">,
+) {
+  const windows = (v2?.vocalActivity?.windows || []).filter(
+    (window) =>
+      window.startSec < section.endSec && window.endSec > section.startSec,
+  );
+  if (!windows.length) {
+    return { presence: 0.5, confidence: 0, state: "unknown" as const };
+  }
+  const presence = clamp01(
+    average(windows.map((window) => window.presenceProbability)),
+  );
+  const confidence = clamp01(
+    average(windows.map((window) => window.confidence)),
+  );
+  const state =
+    confidence < 0.4 || (presence > 0.35 && presence < 0.62)
+      ? "unknown"
+      : presence >= 0.62
+        ? "likely_vocal"
+        : "likely_instrumental";
+  return { presence, confidence, state };
 }
 
 function makeSection(
@@ -664,6 +750,32 @@ export function buildTrackIntelligence(input: {
     },
     {
       kind: "local_fact",
+      name: "phrase_grid",
+      trackId,
+      value: v2?.phraseGrid?.boundaries?.length ?? null,
+      confidence: v2?.phraseGrid?.confidence ?? 0,
+      source: "local_audio_analysis",
+      warnings: v2?.phraseGrid?.warnings || ["phrase_grid_unavailable"],
+    },
+    {
+      kind: "local_fact",
+      name: "vocal_presence_estimate",
+      trackId,
+      value: v2?.vocalActivity?.windows?.length
+        ? round(
+            average(
+              v2.vocalActivity.windows.map(
+                (window) => window.presenceProbability,
+              ),
+            ),
+          )
+        : null,
+      confidence: v2?.vocalActivity?.confidence ?? 0,
+      source: "local_audio_analysis",
+      warnings: v2?.vocalActivity?.warnings || ["vocal_activity_unavailable"],
+    },
+    {
+      kind: "local_fact",
       name: "onset_density",
       trackId,
       value: v2?.onsets?.densityPerMinute
@@ -823,6 +935,16 @@ export function buildTrackIntelligence(input: {
     if (segment.labels.includes("finale_candidate"))
       labels.push("finale_candidate", "high_energy_section");
     if (segment.beatAligned) labels.push("beat_aligned_candidate");
+    if (
+      segment.phraseAligned ||
+      segment.labels.includes("phrase_aligned_candidate")
+    )
+      labels.push("phrase_aligned_candidate");
+    if (
+      segment.vocalState === "likely_instrumental" &&
+      (segment.vocalConfidence ?? 0) >= 0.45
+    )
+      labels.push("instrumental_transition_candidate");
     rawSections.push(
       makeSection(
         trackId,
@@ -835,6 +957,8 @@ export function buildTrackIntelligence(input: {
           "duration",
           "energy_curve",
           "beat_grid",
+          "phrase_grid",
+          "vocal_presence_estimate",
           "onset_density",
           "spectral_centroid",
           "spectral_flux",
@@ -916,12 +1040,17 @@ export function buildTrackIntelligence(input: {
   const sectionScores = sections.map((section) => {
     const e = sectionEnergy(curve, section, duration);
     const p = sectionPeak(curve, section, duration);
+    const phrase = sectionPhraseSummary(v2, section);
+    const vocal = sectionVocalSummary(v2, section);
     const boundaryBonus = section.labels.includes("transition_safe_zone")
       ? 0.2
       : 0;
     const beatBonus = section.labels.includes("beat_aligned_candidate")
       ? 0.14
       : 0;
+    const phraseBonus = phrase.alignment * phrase.confidence * 0.16;
+    const instrumentalBonus =
+      vocal.state === "likely_instrumental" ? vocal.confidence * 0.1 : 0;
     const introBonus = section.labels.includes("intro_candidate") ? 0.18 : 0;
     const outroBonus = section.labels.includes("outro_candidate") ? 0.18 : 0;
     const hookStrength = clamp01(
@@ -936,13 +1065,17 @@ export function buildTrackIntelligence(input: {
         introBonus +
         hookStrength * 0.22 +
         boundaryBonus +
-        beatBonus,
+        beatBonus +
+        phraseBonus +
+        instrumentalBonus,
     );
     const exitQuality = clamp01(
       (1 - e) * 0.22 +
         outroBonus +
         boundaryBonus +
         beatBonus +
+        phraseBonus +
+        instrumentalBonus +
         (section.labels.includes("low_energy_reset_section") ? 0.22 : 0) +
         section.confidence * 0.15,
     );
@@ -964,6 +1097,10 @@ export function buildTrackIntelligence(input: {
     const downbeatConfidence = clamp01(
       (section.labels.includes("beat_aligned_candidate") ? 0.55 : 0.22) +
         tempoConfidence * 0.35,
+    );
+    const phraseAlignment = clamp01(
+      phrase.alignment +
+        (section.labels.includes("phrase_aligned_candidate") ? 0.12 : 0),
     );
     const harmonicStability = clamp01(
       (v2?.tonal?.confidence ?? 0) * 0.8 + (v2?.tonal?.keyEstimate ? 0.15 : 0),
@@ -1003,6 +1140,9 @@ export function buildTrackIntelligence(input: {
       finalePotential: round(finalePotential),
       beatAlignment: round(beatAlignment),
       downbeatConfidence: round(downbeatConfidence),
+      phraseAlignment: round(phraseAlignment),
+      vocalPresence: round(vocal.presence),
+      vocalConfidence: round(vocal.confidence),
       harmonicStability: round(harmonicStability),
       spectralContrast: round(spectralContrast),
       grooveContinuity: round(grooveContinuity),
@@ -1022,7 +1162,7 @@ export function buildTrackIntelligence(input: {
       trackId,
       scores,
       confidence: round(clamp01((section.confidence + profile.confidence) / 2)),
-      reason: `Heuristic score from energy ${round(e)}, peak ${round(p)}, section labels ${section.labels.join(", ")}.`,
+      reason: `Heuristic score from energy ${round(e)}, peak ${round(p)}, phrase alignment ${round(phraseAlignment)}, vocal estimate ${round(vocal.presence)} at confidence ${round(vocal.confidence)}, section labels ${section.labels.join(", ")}.`,
       factsUsed: section.factsUsed,
       warnings: scoreWarnings,
     };
@@ -1216,6 +1356,24 @@ function computeSectionPairTransition(
       toTrack.profile.tempoConfidence) /
       4,
   );
+  const phraseAlignment = clamp01(
+    ((fromScore.scores.phraseAlignment ?? 0.35) +
+      (toScore.scores.phraseAlignment ?? 0.35)) /
+      2,
+  );
+  const vocalFactsConfident =
+    (fromScore.scores.vocalConfidence ?? 0) >= 0.45 &&
+    (toScore.scores.vocalConfidence ?? 0) >= 0.45;
+  const vocalCollisionRisk = vocalFactsConfident
+    ? clamp01(
+        (fromScore.scores.vocalPresence ?? 0.5) *
+          (toScore.scores.vocalPresence ?? 0.5) *
+          Math.min(
+            fromScore.scores.vocalConfidence ?? 0,
+            toScore.scores.vocalConfidence ?? 0,
+          ),
+      )
+    : 0;
   const grooveContinuity = clamp01(
     tempo.score * 0.32 +
       beatAlignment * 0.28 +
@@ -1237,20 +1395,24 @@ function computeSectionPairTransition(
   );
 
   const smoothBlend = clamp01(
-    energyContinuity * 0.16 +
-      tempo.score * 0.2 +
-      harmonic.score * 0.2 +
-      beatAlignment * 0.18 +
-      brightnessCompatibility * 0.12 +
+    energyContinuity * 0.14 +
+      tempo.score * 0.18 +
+      harmonic.score * 0.19 +
+      beatAlignment * 0.15 +
+      phraseAlignment * 0.1 +
+      brightnessCompatibility * 0.1 +
       densityCompatibility * 0.06 +
-      sectionBoundaryQuality * 0.08,
+      sectionBoundaryQuality * 0.08 -
+      vocalCollisionRisk * 0.28,
   );
   const hardCut = clamp01(
     sectionBoundaryQuality * 0.36 +
       energyContrast * 0.22 +
       beatAlignment * 0.14 +
+      phraseAlignment * 0.1 +
       toScore.scores.entryQuality * 0.18 +
-      (fromScore.scores.exitQuality > 0.65 ? 0.1 : 0),
+      (fromScore.scores.exitQuality > 0.65 ? 0.1 : 0) -
+      vocalCollisionRisk * 0.14,
   );
   const energyLift = clamp01(
     Math.max(0, energyDiff) * 0.55 +
@@ -1287,6 +1449,7 @@ function computeSectionPairTransition(
       energyContrast * 0.24 +
       (fromScore.scores.transitionShockRisk ?? 0.3) * 0.14 +
       (toScore.scores.transitionShockRisk ?? 0.3) * 0.14 +
+      vocalCollisionRisk * 0.22 +
       (tempo.warning || harmonic.warning ? 0.06 : 0),
   );
   const riskLevel = clamp01(
@@ -1295,6 +1458,7 @@ function computeSectionPairTransition(
       (1 - sectionBoundaryQuality) * 0.27 +
       energyContrast * 0.18 +
       transitionShockRisk * 0.18 +
+      vocalCollisionRisk * 0.16 +
       (tempo.warning ? 0.03 : 0),
   );
 
@@ -1318,6 +1482,8 @@ function computeSectionPairTransition(
     entryStrength: toScore.scores.entryQuality,
     harmonicCompatibility: round(harmonic.score),
     beatAlignment: round(beatAlignment),
+    phraseAlignment: round(phraseAlignment),
+    vocalCollisionRisk: round(vocalCollisionRisk),
     grooveContinuity: round(grooveContinuity),
     spectralContrast: round(spectralContrast),
     transitionShockRisk: round(transitionShockRisk),
@@ -1335,7 +1501,8 @@ function computeSectionPairTransition(
       finaleLaunch,
       surpriseContrast,
     ) *
-      (1 - riskLevel * 0.35),
+      (1 - riskLevel * 0.35) *
+      (1 - vocalCollisionRisk * 0.25),
   );
 
   return {
@@ -1356,10 +1523,12 @@ function computeSectionPairTransition(
       ),
     ),
     scores,
-    reason: `${transitionType.replace(/_/g, " ")} (exit ${fromScore.scores.exitQuality} → entry ${toScore.scores.entryQuality}) | tempo ${scores.tempoCompatibility}, beat ${scores.beatAlignment ?? 0}, harm ${scores.harmonicCompatibility ?? 0}`,
+    reason: `${transitionType.replace(/_/g, " ")} (exit ${fromScore.scores.exitQuality} → entry ${toScore.scores.entryQuality}) | tempo ${scores.tempoCompatibility}, beat ${scores.beatAlignment ?? 0}, phrase ${scores.phraseAlignment ?? 0}, harm ${scores.harmonicCompatibility ?? 0}, vocal-collision ${scores.vocalCollisionRisk ?? 0}`,
     warnings: [
       tempo.warning,
       harmonic.warning,
+      !vocalFactsConfident ? "vocal_collision_not_scored_low_confidence" : "",
+      vocalCollisionRisk >= 0.35 ? "likely_vocal_on_vocal_overlap" : "",
       riskLevel > 0.6 ? "transition_risk_high" : "",
       "section_pair_heuristic",
     ].filter(Boolean),
@@ -1710,6 +1879,94 @@ export function buildOrderStrategies(
   ].sort((a, b) => b.score - a.score);
 }
 
+function transitionSelectionIdentity(transition: TransitionScore) {
+  return [
+    transition.fromTrackId,
+    transition.fromSectionId,
+    transition.toTrackId,
+    transition.toSectionId,
+    transition.fromExitSec,
+    transition.toEntrySec,
+  ].join("\u0000");
+}
+
+/**
+ * Keep the provider payload bounded without cutting selected tracks out of the
+ * transition graph. A global score-only slice can spend the entire budget on
+ * a few especially compatible songs, making a complete arrangement
+ * impossible even though the full local matrix contains one.
+ */
+export function selectTransitionMatrixSummary(
+  matrix: TransitionScore[],
+  strategies: MedleyOrderStrategy[],
+  trackIds: string[],
+  limit: number,
+): TransitionScore[] {
+  const boundedLimit = Math.max(0, Math.floor(limit));
+  if (!boundedLimit) return [];
+  const required = new Set(trackIds);
+  const completeOrder = strategies
+    .map((strategy) => strategy.orderedTracks.map((track) => track.trackId))
+    .find(
+      (order) =>
+        order.length === required.size &&
+        new Set(order).size === required.size &&
+        order.every((trackId) => required.has(trackId)) &&
+        order.slice(1).every((toTrackId, index) =>
+          matrix.some(
+            (candidate) =>
+              candidate.fromTrackId === order[index] &&
+              candidate.toTrackId === toTrackId,
+          ),
+        ),
+    );
+  if (!completeOrder) return matrix.slice(0, boundedLimit);
+
+  const edgeCount = Math.max(1, completeOrder.length - 1);
+  const candidatesPerEdge = Math.max(1, Math.floor(boundedLimit / edgeCount));
+  const selected: TransitionScore[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: TransitionScore | undefined) => {
+    if (!candidate || selected.length >= boundedLimit) return;
+    const identity = transitionSelectionIdentity(candidate);
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    selected.push(candidate);
+  };
+
+  for (let index = 0; index < completeOrder.length - 1; index++) {
+    const fromTrackId = completeOrder[index];
+    const toTrackId = completeOrder[index + 1];
+    const pair = matrix.filter(
+      (candidate) =>
+        candidate.fromTrackId === fromTrackId &&
+        candidate.toTrackId === toTrackId,
+    );
+    const byScore = pair.slice().sort((a, b) => b.score - a.score);
+    const byEarlyExit = pair.slice().sort((a, b) => a.fromExitSec - b.fromExitSec);
+    const byLateExit = pair.slice().sort((a, b) => b.fromExitSec - a.fromExitSec);
+    const byEarlyEntry = pair.slice().sort((a, b) => a.toEntrySec - b.toEntrySec);
+    const byLateEntry = pair.slice().sort((a, b) => b.toEntrySec - a.toEntrySec);
+    const diverse = [
+      byScore[0],
+      byEarlyExit[0],
+      byLateExit[0],
+      byEarlyEntry[0],
+      byLateEntry[0],
+      ...byScore,
+    ].filter((candidate): candidate is TransitionScore => Boolean(candidate));
+    let addedForEdge = 0;
+    for (const candidate of diverse) {
+      const before = selected.length;
+      add(candidate);
+      if (selected.length > before) addedForEdge++;
+      if (addedForEdge >= candidatesPerEdge) break;
+    }
+  }
+  for (const candidate of matrix) add(candidate);
+  return selected.sort((a, b) => b.score - a.score);
+}
+
 export function buildMedleyDesignPayload(input: {
   tracks: TrackIntelligence[];
   userConstraints?: Record<string, unknown>;
@@ -1819,8 +2076,10 @@ export function buildMedleyDesignPayload(input: {
     localFacts: input.tracks.flatMap((track) => track.localFacts),
     heuristicGuesses: input.tracks.flatMap((track) => track.heuristicGuesses),
     sectionScores: input.tracks.flatMap((track) => track.sectionScores),
-    transitionMatrixSummary: transitionMatrix.slice(
-      0,
+    transitionMatrixSummary: selectTransitionMatrixSummary(
+      transitionMatrix,
+      strategies,
+      input.tracks.map((track) => track.profile.trackId),
       input.maxTransitions ?? 24,
     ),
     recommendedStrategies: strategies,
@@ -1975,6 +2234,24 @@ export function scoreSectionPairLocal(
       (fromTrack.profile.tempoConfidence + toTrack.profile.tempoConfidence) / 4,
   );
   components.beatAlignment = clamp01(beatAlign);
+  components.phraseAlignment = clamp01(
+    ((fromScore.scores.phraseAlignment ?? 0.35) +
+      (toScore.scores.phraseAlignment ?? 0.35)) /
+      2,
+  );
+  const vocalFactsConfident =
+    (fromScore.scores.vocalConfidence ?? 0) >= 0.45 &&
+    (toScore.scores.vocalConfidence ?? 0) >= 0.45;
+  components.vocalCollisionRisk = vocalFactsConfident
+    ? clamp01(
+        (fromScore.scores.vocalPresence ?? 0.5) *
+          (toScore.scores.vocalPresence ?? 0.5) *
+          Math.min(
+            fromScore.scores.vocalConfidence ?? 0,
+            toScore.scores.vocalConfidence ?? 0,
+          ),
+      )
+    : 0;
 
   // Brightness / density compatibility (spectral character)
   const brightnessCompat = clamp01(
@@ -2003,10 +2280,12 @@ export function scoreSectionPairLocal(
   let score =
     components.tempo * 0.28 +
     components.harmonic * 0.26 +
-    components.beatAlignment * 0.16 +
+    components.beatAlignment * 0.13 +
+    components.phraseAlignment * 0.08 +
     components.energyContinuity * 0.14 +
-    components.spectralCompatibility * 0.08 +
-    components.boundaryQuality * 0.08;
+    components.spectralCompatibility * 0.06 +
+    components.boundaryQuality * 0.05;
+  score *= 1 - components.vocalCollisionRisk * 0.32;
 
   // Strong bonus when top signals agree (makes good pairs score higher)
   if (components.tempo >= 0.82 && components.harmonic >= 0.78) {
@@ -2031,7 +2310,7 @@ export function scoreSectionPairLocal(
       4,
   );
 
-  const reason = `local: tempo ${components.tempo.toFixed(2)}, harm ${components.harmonic.toFixed(2)}, energy ${components.energyContinuity.toFixed(2)}, beat ${components.beatAlignment.toFixed(2)}`;
+  const reason = `local: tempo ${components.tempo.toFixed(2)}, harm ${components.harmonic.toFixed(2)}, energy ${components.energyContinuity.toFixed(2)}, beat ${components.beatAlignment.toFixed(2)}, phrase ${components.phraseAlignment.toFixed(2)}, vocal-collision ${components.vocalCollisionRisk.toFixed(2)}`;
 
   return {
     score: round(clamp01(score)),

@@ -3,6 +3,7 @@ import {
   buildMedleyDesignPayload,
   buildTrackIntelligence,
   buildTransitionMatrix,
+  evaluateSectionPair,
   validateAiMedleyPlan,
 } from "./medleyIntelligence";
 
@@ -84,6 +85,131 @@ assert.ok(matrix.length >= 6);
 assert.ok(matrix[0].score >= matrix[matrix.length - 1].score);
 assert.ok(matrix.every((item) => item.fromTrackId !== item.toTrackId));
 assert.ok(matrix.every((item) => item.confidence >= 0 && item.confidence <= 1));
+assert.ok(
+  matrix.every(
+    (item) =>
+      typeof item.scores.phraseAlignment === "number" &&
+      typeof item.scores.vocalCollisionRisk === "number",
+  ),
+);
+
+function awareTrack(
+  trackId: string,
+  vocalPresenceProbability: number,
+  vocalConfidence: number,
+) {
+  return buildTrackIntelligence({
+    trackId,
+    filename: `${trackId}.wav`,
+    analysis: {
+      duration: 90,
+      estimatedBpm: 120,
+      energyCurve: [35, 40, 45, 50, 55, 60, 58, 52, 45],
+      candidateSections: [],
+      silence: [],
+      localAnalysisV2: {
+        advancedAnalysisAvailable: true,
+        beatGrid: {
+          bpm: 120,
+          confidence: 0.9,
+          beats: Array.from({ length: 180 }, (_, index) => index * 0.5),
+          downbeats: Array.from({ length: 45 }, (_, index) => index * 2),
+          warnings: [],
+        },
+        phraseGrid: {
+          meterBeats: 4,
+          phraseBars: 4,
+          confidence: 0.7,
+          boundaries: [
+            { timeSec: 0, barIndex: 0, phraseIndex: 0, confidence: 0.7 },
+            { timeSec: 8, barIndex: 4, phraseIndex: 1, confidence: 0.7 },
+            { timeSec: 16, barIndex: 8, phraseIndex: 2, confidence: 0.7 },
+          ],
+          warnings: ["phrase_phase_is_inferred"],
+        },
+        vocalActivity: {
+          method: "local_voice_band_heuristic_v1",
+          confidence: vocalConfidence,
+          windows: [
+            {
+              startSec: 0,
+              endSec: 90,
+              presenceProbability: vocalPresenceProbability,
+              confidence: vocalConfidence,
+              state:
+                vocalConfidence < 0.45
+                  ? "unknown"
+                  : vocalPresenceProbability >= 0.62
+                    ? "likely_vocal"
+                    : "likely_instrumental",
+            },
+          ],
+          warnings: ["vocal_presence_is_local_estimate_not_source_separation"],
+        },
+        segments: [
+          {
+            startSec: 16,
+            endSec: 48,
+            labels: [
+              "chorus_like_candidate",
+              "beat_aligned_candidate",
+              "phrase_aligned_candidate",
+            ],
+            confidence: 0.82,
+            reason: "Synthetic phrase-aware section.",
+            beatAligned: true,
+            nearestBeatSec: 16,
+            phraseAligned: true,
+            nearestPhraseBoundarySec: 16,
+            phraseBoundaryConfidence: 0.7,
+            vocalPresenceProbability,
+            vocalConfidence,
+            vocalState:
+              vocalConfidence < 0.45
+                ? "unknown"
+                : vocalPresenceProbability >= 0.62
+                  ? "likely_vocal"
+                  : "likely_instrumental",
+            energy: 75,
+            spectralBrightness: 0.5,
+            onsetDensity: 0.5,
+            warnings: [],
+          },
+        ],
+      },
+    },
+  });
+}
+
+const awareVocalA = awareTrack("aware-vocal-a", 0.88, 0.78);
+const awareVocalB = awareTrack("aware-vocal-b", 0.84, 0.76);
+const awareInstrumental = awareTrack("aware-instrumental", 0.12, 0.75);
+const awareExit = awareVocalA.sections.find((section) =>
+  section.labels.includes("likely_hook_candidate"),
+)!;
+const awareVocalEntry = awareVocalB.sections.find((section) =>
+  section.labels.includes("likely_hook_candidate"),
+)!;
+const awareInstrumentalEntry = awareInstrumental.sections.find((section) =>
+  section.labels.includes("likely_hook_candidate"),
+)!;
+const vocalCollision = evaluateSectionPair(
+  awareVocalA,
+  awareVocalB,
+  awareExit.sectionId,
+  awareVocalEntry.sectionId,
+)!;
+const vocalToInstrumental = evaluateSectionPair(
+  awareVocalA,
+  awareInstrumental,
+  awareExit.sectionId,
+  awareInstrumentalEntry.sectionId,
+)!;
+assert.ok(
+  vocalCollision.scores.vocalCollisionRisk! >
+    vocalToInstrumental.scores.vocalCollisionRisk!,
+);
+assert.ok(vocalCollision.score < vocalToInstrumental.score);
 
 const design = buildMedleyDesignPayload({
   tracks: [trackA, trackB, trackC],
@@ -98,6 +224,30 @@ assert.ok(design.recommendedStrategies.length >= 6);
 assert.ok(design.transitionMatrixSummary.length > 0);
 assert.ok(design.localFacts.length > 0);
 assert.ok(design.heuristicGuesses.length > 0);
+
+const boundedDesign = buildMedleyDesignPayload({
+  tracks: [trackA, trackB, trackC],
+  userConstraints: { targetDurationMinutes: 6 },
+  maxTransitions: 4,
+});
+const completeBoundedStrategy = boundedDesign.recommendedStrategies.find(
+  (strategy) => strategy.orderedTracks.length === 3,
+);
+assert.ok(completeBoundedStrategy);
+assert.equal(boundedDesign.transitionMatrixSummary.length, 4);
+const completeBoundedOrder = completeBoundedStrategy!.orderedTracks.map(
+  (track) => track.trackId,
+);
+for (let index = 0; index < completeBoundedOrder.length - 1; index++) {
+  assert.ok(
+    boundedDesign.transitionMatrixSummary.some(
+      (candidate) =>
+        candidate.fromTrackId === completeBoundedOrder[index] &&
+        candidate.toTrackId === completeBoundedOrder[index + 1],
+    ),
+    "bounded transition summary must retain every edge in a complete recommended order",
+  );
+}
 
 const badPlan = validateAiMedleyPlan(
   {

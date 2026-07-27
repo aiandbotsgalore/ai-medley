@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { buildQualityReviewStageData } from "./specialistPayloads";
+import {
+  buildQualityReviewStageData,
+  buildSpecialistRepairPrompt,
+  compactSpecialistRepairIssues,
+} from "./specialistPayloads";
 import type {
   ExecutionReport,
   RenderCandidate,
@@ -92,6 +96,77 @@ assert.equal(payload.executionReport.attemptedTransitions[0].duration, 4);
 assert.equal(
   payload.executionReport.attemptedTransitions[0].actualFromExitSec,
   79,
+);
+
+const largeValidatedOptions = Array.from({ length: 8 }, (_, optionIndex) => ({
+  optionId: `option-${optionIndex + 1}`,
+  estimatedDurationSec: 420,
+  score: 0.9 - optionIndex * 0.01,
+  plan: {
+    schemaVersion: 1,
+    arrangementVersion: 1,
+    projectId: "large-repair-session",
+    strategy: `Option ${optionIndex + 1}`,
+    orderedTrackIds: Array.from({ length: 8 }, (_, trackIndex) =>
+      `track-${trackIndex + 1}`,
+    ),
+    transitions: Array.from({ length: 7 }, (_, transitionIndex) => ({
+      transitionId: `option-${optionIndex + 1}-transition-${transitionIndex + 1}`,
+      transitionCandidateId:
+        `candidate-${optionIndex + 1}-${transitionIndex + 1}`,
+      fromTrackId: `track-${transitionIndex + 1}`,
+      fromSectionId: `track-${transitionIndex + 1}-section`,
+      toTrackId: `track-${transitionIndex + 2}`,
+      toSectionId: `track-${transitionIndex + 2}-section`,
+      fromExitSec: 60,
+      toEntrySec: 10,
+      duration: 4,
+      style: "smooth_blend",
+      beatAlign: true,
+      notes: "Locally measured transition candidate",
+    })),
+    confidence: 0.9,
+    warnings: ["Every transition is locally validated."],
+  },
+}));
+const originalLargePrompt = JSON.stringify({
+  task: "Choose the strongest arrangement.",
+  selectionRules: ["Choose exactly one option.", "Copy its plan exactly."],
+  validatedArrangementOptions: largeValidatedOptions,
+  projectBrief: { redundantContext: "x".repeat(20_000) },
+  strategies: Array.from({ length: 8 }, () => "y".repeat(2_000)),
+});
+const repeatedIssues = Array.from(
+  { length: 60 },
+  (_, index) =>
+    `transitions[${index}]: Does not match orderedTrackIds ${"z".repeat(700)}`,
+);
+const repairPrompt = buildSpecialistRepairPrompt({
+  toolName: "set_design_plan",
+  originalPrompt: originalLargePrompt,
+  issues: repeatedIssues,
+});
+const parsedRepairPrompt = JSON.parse(repairPrompt);
+const repairBytes = new TextEncoder().encode(repairPrompt).byteLength;
+assert.equal(
+  parsedRepairPrompt.stageData.validatedArrangementOptions.length,
+  3,
+  "repair retains a genuine bounded choice instead of repeating all eight plans",
+);
+assert.equal(
+  "projectBrief" in parsedRepairPrompt.stageData,
+  false,
+  "redundant arrangement context is omitted from a validated-option repair",
+);
+assert.ok(
+  repairBytes < 32 * 1024,
+  `repair prompt must stay below the 32 KiB component limit; got ${repairBytes}`,
+);
+assert.equal(compactSpecialistRepairIssues(repeatedIssues).length, 20);
+assert.ok(
+  compactSpecialistRepairIssues(repeatedIssues).every(
+    (issue) => issue.length <= 500,
+  ),
 );
 
 console.log("specialistPayloads tests passed");

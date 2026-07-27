@@ -48,6 +48,15 @@ export function migrateMedleyConfigWithNotices(
       : hasStoredConfig
         ? "manual"
         : DEFAULT_CONFIG.modelMode;
+  const automaticStrategy = source.automaticStrategy === "ai-best-mix"
+    ? "ai-best-mix"
+    : "all-selected";
+  const aiBestMixTrackPriorities = Object.fromEntries(
+    Object.entries(source.aiBestMixTrackPriorities ?? {}).filter(
+      (entry): entry is [string, "must" | "prefer" | "optional"] =>
+        ["must", "prefer", "optional"].includes(String(entry[1])),
+    ),
+  );
   // Automatic v4 routes every AI request through OpenRouter. Manual mode
   // retains its explicit provider choice for backwards compatibility.
   const provider: ProviderId = modelMode === "automatic" ? "openrouter" : storedProvider;
@@ -62,8 +71,18 @@ export function migrateMedleyConfigWithNotices(
     config: {
       ...DEFAULT_CONFIG,
       ...source,
-      configVersion: 4,
+      configVersion: 5,
       modelMode,
+      automaticStrategy,
+      aiBestMixMinimumTracks: Math.max(
+        2,
+        Math.round(Number(source.aiBestMixMinimumTracks) || DEFAULT_CONFIG.aiBestMixMinimumTracks),
+      ),
+      aiBestMixMaximumTracks: Math.max(
+        2,
+        Math.round(Number(source.aiBestMixMaximumTracks) || DEFAULT_CONFIG.aiBestMixMaximumTracks),
+      ),
+      aiBestMixTrackPriorities,
       provider,
       model: normalized.model,
       geminiApiKey:
