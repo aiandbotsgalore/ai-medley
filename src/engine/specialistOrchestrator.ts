@@ -5,6 +5,16 @@ import type { MedleyDesignPayload } from "./medleyIntelligence";
 import { createProviderSession } from "./providers";
 import type { ProviderRequestAudit } from "./providerRequest";
 import {
+  isArrangementDistinctFromHistory,
+  measureArrangementDistance,
+  minimumArrangementDistanceFromHistory,
+  minimumMaterialArrangementDistance,
+  planGlobalTrackJourneys,
+  scoreGlobalTrackJourney,
+  type GlobalJourneyScore,
+  type GlobalTrackJourney,
+} from "./medleyJourneyPlanner";
+import {
   AiBestMixCurationChoiceSchema,
   buildAiBestMixCurationOptions,
   type AiBestMixCurationOption,
@@ -469,6 +479,12 @@ export function isMaterialComparisonPlan(
   baseline: ArrangementPlan,
   comparison: ArrangementPlan,
 ) {
+  if (
+    measureArrangementDistance(baseline, comparison).total <
+    minimumMaterialArrangementDistance(baseline)
+  ) {
+    return false;
+  }
   if (baseline.orderedTrackIds.join("\u0000") !== comparison.orderedTrackIds.join("\u0000")) {
     return true;
   }
@@ -518,19 +534,7 @@ function comparisonNoveltyScore(
   baseline: ArrangementPlan,
   comparison: ArrangementPlan,
 ) {
-  if (baseline.orderedTrackIds.join("\u0000") !== comparison.orderedTrackIds.join("\u0000")) {
-    return 10;
-  }
-  return comparison.transitions.reduce((score, transition, index) => {
-    const before = baseline.transitions[index];
-    if (!before) return score + 2;
-    if (before.transitionCandidateId !== transition.transitionCandidateId) score += 2;
-    if (before.fromSectionId !== transition.fromSectionId) score += 1;
-    if (before.toSectionId !== transition.toSectionId) score += 1;
-    if (before.style !== transition.style) score += 0.5;
-    if (before.beatAlign !== transition.beatAlign) score += 0.25;
-    return score;
-  }, 0);
+  return measureArrangementDistance(baseline, comparison).total * 10;
 }
 
 function validatedOptionChoiceIdentity(plan: ArrangementPlan) {
@@ -551,9 +555,9 @@ function comparisonOptionStageData(
   const hasPrevalidatedAlternative = validatedAlternatives.length > 0;
   return {
     task: hasPrevalidatedAlternative
-      ? "Choose the strongest complete prevalidated arrangement option that gives a person a genuinely contrasting musical journey from the baseline. Favor a noticeably different song order, section path, energy shape, or transition character. Return one supplied option without changing any field."
+      ? "Choose the strongest complete prevalidated arrangement option that gives a person a genuinely contrasting musical journey from every earlier draft. Use the supplied whole-journey score and minimumDistanceFromHistory, favoring a purposeful opening, energy arc, finale, safety, and measurable originality. Return one supplied option without changing any field."
       : "Create one contrasting, safe arrangement option for a person to compare with the baseline. " +
-        "Use only the supplied transition candidates. Keep every selected track. Make a material change to the listening journey: a new order, two different handoffs, or one new section/timeline/transition character. " +
+        "Use only the supplied transition candidates. Keep every selected track. It must pass the local measurable originality threshold against every earlier draft: use a new order, two different handoffs, or one substantially new section/timeline/transition character. " +
         "Do not invent timestamps, section IDs, track IDs, or FFmpeg instructions.",
     stageData: buildArrangementStageData(
       projectBrief,
@@ -606,55 +610,23 @@ function fallbackTransitionOptions(
   );
 }
 
-function findConnectedFallbackOrders(
+function findConnectedFallbackJourneys(
   design: MedleyDesignPayload,
   projectBrief: ProjectBrief,
-): string[][] {
+): GlobalTrackJourney[] {
   const requiredTrackIds = [...new Set(projectBrief.recommendedOrderIds)];
   if (requiredTrackIds.length < 2) return [];
-  const pairScore = new Map<string, number>();
-  for (const candidate of design.transitionMatrixSummary) {
-    const key = `${candidate.fromTrackId}\u0000${candidate.toTrackId}`;
-    pairScore.set(key, Math.max(pairScore.get(key) ?? -Infinity, candidate.score));
-  }
-  const scoreFor = (fromTrackId: string, toTrackId: string) =>
-    pairScore.get(`${fromTrackId}\u0000${toTrackId}`) ?? null;
-  const connected = (order: string[]) =>
-    order.length === requiredTrackIds.length &&
-    new Set(order).size === requiredTrackIds.length &&
-    order.every((trackId) => requiredTrackIds.includes(trackId)) &&
-    order.slice(1).every((trackId, index) => scoreFor(order[index], trackId) !== null);
-
-  // First retain the local intelligence's preferred order when it has a
-  // complete route. Then use a bounded graph search to find another route that
-  // still includes every selected track when the preferred order has a gap.
-  const preferred = connected(projectBrief.recommendedOrderIds)
-    ? [projectBrief.recommendedOrderIds]
-    : [];
-  let paths = requiredTrackIds.map((trackId) => ({ ids: [trackId], score: 0 }));
-  while (paths.length && paths[0].ids.length < requiredTrackIds.length) {
-    paths = paths
-      .flatMap((path) =>
-        requiredTrackIds
-          .filter((trackId) => !path.ids.includes(trackId))
-          .map((trackId) => ({ trackId, score: scoreFor(path.ids.at(-1)!, trackId) }))
-          .filter((edge): edge is { trackId: string; score: number } => edge.score !== null)
-          .map((edge) => ({
-            ids: [...path.ids, edge.trackId],
-            score: path.score + edge.score,
-          })),
-      )
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 512);
-  }
-  const alternatives = paths
-    .filter((path) => connected(path.ids))
-    .sort((a, b) => b.score - a.score)
-    .map((path) => path.ids);
-  return [...preferred, ...alternatives].filter(
-    (order, index, allOrders) =>
-      allOrders.findIndex((other) => other.join("\u0000") === order.join("\u0000")) === index,
-  );
+  return planGlobalTrackJourneys(design, {
+    trackIds: requiredTrackIds,
+    minimumTracks: requiredTrackIds.length,
+    maximumTracks: requiredTrackIds.length,
+    targetDurationSec: projectBrief.targetDurationSec,
+    trackPriorities: Object.fromEntries(
+      requiredTrackIds.map((trackId) => [trackId, "must"] as const),
+    ),
+    maximumJourneys: 32,
+    beamWidth: 1_024,
+  });
 }
 
 export function buildDeterministicArrangementFallback(
@@ -680,6 +652,8 @@ export type ValidatedArrangementOption = {
   optionId: string;
   estimatedDurationSec: number;
   score: number;
+  journeyScore: GlobalJourneyScore;
+  minimumDistanceFromHistory?: number;
   plan: ArrangementPlan;
 };
 
@@ -781,10 +755,11 @@ export function buildValidatedArrangementOptions(
   const toleranceSec = Math.max(5, targetDurationSec * 0.1);
   const targetPartialDurationSec = Math.max(0, targetDurationSec - 30);
   const maximumPartialDurationSec = targetDurationSec + toleranceSec;
-  const candidates = findConnectedFallbackOrders(design, projectBrief)
-    .slice(0, 16)
+  const candidates = findConnectedFallbackJourneys(design, projectBrief)
+    .slice(0, 32)
     .flatMap(
-    (orderedTrackIds) => {
+    (journey) => {
+      const orderedTrackIds = journey.orderedTrackIds;
       const maximumTrackSegmentSec = orderedTrackIds.length >= 3
         ? targetDurationSec * (targetDurationSec >= 180 ? 0.6 : 0.8)
         : null;
@@ -855,10 +830,32 @@ export function buildValidatedArrangementOptions(
         confidence: Math.min(1, variant.score / Math.max(1, orderedTrackIds.length - 1)),
         warnings: ["Every transition is copied from locally measured candidate data."],
       });
+      const edgeQuality = variant.score /
+        Math.max(1, orderedTrackIds.length - 1);
+      const durationSec = estimateArrangementDurationSec(plan, context);
+      const durationQuality = durationSec === null
+        ? 0
+        : Math.max(
+            0,
+            1 - Math.abs(durationSec - targetDurationSec) / toleranceSec,
+          );
+      const scoredJourney = scoreGlobalTrackJourney(design, {
+        objective: journey.objective,
+        orderedTrackIds,
+        transitions: variant.transitions,
+        targetDurationSec,
+        trackPriorities: Object.fromEntries(
+          orderedTrackIds.map((trackId) => [trackId, "must"] as const),
+        ),
+      });
       return {
         plan,
-        score: variant.score,
-        durationSec: estimateArrangementDurationSec(plan, context),
+        score:
+          scoredJourney.score.overall * 0.7 +
+          edgeQuality * 0.2 +
+          durationQuality * 0.1,
+        journeyScore: scoredJourney.score,
+        durationSec,
         errors: validateArrangementContext(plan, context),
       };
       });
@@ -868,7 +865,7 @@ export function buildValidatedArrangementOptions(
     .sort((a, b) => {
       const aDistance = Math.abs((a.durationSec ?? Infinity) - targetDurationSec);
       const bDistance = Math.abs((b.durationSec ?? Infinity) - targetDurationSec);
-      return aDistance - bDistance || b.score - a.score;
+      return b.score - a.score || aDistance - bDistance;
     });
   const seen = new Set<string>();
   const uniqueCandidates = candidates
@@ -910,6 +907,7 @@ export function buildValidatedArrangementOptions(
       optionId: `validated-option-${index + 1}`,
       estimatedDurationSec: candidate.durationSec!,
       score: candidate.score,
+      journeyScore: candidate.journeyScore,
       plan: candidate.plan,
     }));
 }
@@ -1582,15 +1580,25 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
     const usedPlanChoices = new Set(
       arrangementHistory.map((plan) => comparisonPlanIdentity(plan)),
     );
-    const validatedAlternatives = validatedArrangementOptions.filter(
-      (option) =>
-        !usedPlanChoices.has(comparisonPlanIdentity(option.plan)) &&
-        isMaterialComparisonPlan(baseline, option.plan),
-    );
+    const validatedAlternatives = validatedArrangementOptions
+      .map((option) => ({
+        ...option,
+        minimumDistanceFromHistory: minimumArrangementDistanceFromHistory(
+          option.plan,
+          arrangementHistory,
+        ),
+      }))
+      .filter(
+        (option) =>
+          !usedPlanChoices.has(comparisonPlanIdentity(option.plan)) &&
+          isMaterialComparisonPlan(baseline, option.plan) &&
+          isArrangementDistinctFromHistory(option.plan, arrangementHistory),
+      );
+    const requestedDraftNumber = arrangementHistory.length + 1;
     options.onLog(
       validatedAlternatives.length
-        ? `Building Draft 2 from ${validatedAlternatives.length} distinct, locally prevalidated arrangement option(s).`
-        : "Building Draft 2 with a distinct, safe execution choice for comparison.",
+        ? `Building Draft ${requestedDraftNumber} from ${validatedAlternatives.length} distinct, locally prevalidated whole-journey option(s).`
+        : `Building Draft ${requestedDraftNumber} with a distinct, safe execution choice for comparison.`,
     );
     return requestStructuredArtifact({
       role: "arrangement",
@@ -1632,6 +1640,15 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
             "The comparison option repeats a previously rendered arrangement.",
           );
         }
+        if (!isArrangementDistinctFromHistory(plan, arrangementHistory)) {
+          const distance = minimumArrangementDistanceFromHistory(
+            plan,
+            arrangementHistory,
+          );
+          errors.push(
+            `The comparison option is too similar to an earlier draft (minimum arrangement distance ${distance.toFixed(3)}); it must clear the local originality threshold against every previously rendered arrangement.`,
+          );
+        }
         if (
           validatedAlternatives.length &&
           !validatedAlternatives.some(
@@ -1646,15 +1663,25 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         }
         return errors;
       },
-      canonicalize: (plan) =>
-        ArrangementPlanSchema.parse({
-          ...bindLegacyArrangementAuthority(plan, arrangementContext),
+      canonicalize: (plan) => {
+        const canonicalPlan = bindLegacyArrangementAuthority(
+          plan,
+          arrangementContext,
+        );
+        const distance = minimumArrangementDistanceFromHistory(
+          canonicalPlan,
+          arrangementHistory,
+        );
+        return ArrangementPlanSchema.parse({
+          ...canonicalPlan,
           arrangementVersion: baseline.arrangementVersion + 1,
           warnings: [
             ...plan.warnings,
             "Distinct comparison option generated for human review.",
+            `Minimum arrangement distance from earlier drafts: ${distance.toFixed(3)}.`,
           ],
-        }),
+        });
+      },
       onLog: options.onLog,
       onModel: (model) => {
         options.onStage("candidate_options", "arrangement", model);

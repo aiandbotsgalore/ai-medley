@@ -1,4 +1,5 @@
 import type { MedleyDesignPayload } from "./medleyIntelligence";
+import type { GlobalJourneyScore } from "./medleyJourneyPlanner";
 import {
   specialistJsonSchemas,
   createTrackFactAuthority,
@@ -227,6 +228,8 @@ export function buildArrangementStageData(
     optionId: string;
     estimatedDurationSec: number;
     score: number;
+    journeyScore: GlobalJourneyScore;
+    minimumDistanceFromHistory?: number;
     plan: ArrangementPlan;
   }> = [],
 ) {
@@ -281,6 +284,8 @@ export function buildArrangementStageData(
           "Pass the chosen option.plan object to set_design_plan without changing any field.",
           "Do not combine transitions or orderedTrackIds from different options.",
           "Every option already passed local authority, timeline, target-duration, and track-balance validation.",
+          "Each journeyScore explains complete-route compatibility, opening, arc, pacing, finale, duration fit, safety, preference, and originality.",
+          "For comparison drafts, minimumDistanceFromHistory is the smallest measured difference from any earlier draft; favor a strong journey that comfortably clears the local threshold.",
           "The supplied options intentionally include contrasting safe musical paths; choose one coherent journey, not merely the highest individual transition score.",
         ]
       : [],

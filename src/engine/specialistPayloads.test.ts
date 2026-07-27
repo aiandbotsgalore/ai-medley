@@ -102,6 +102,18 @@ const largeValidatedOptions = Array.from({ length: 8 }, (_, optionIndex) => ({
   optionId: `option-${optionIndex + 1}`,
   estimatedDurationSec: 420,
   score: 0.9 - optionIndex * 0.01,
+  journeyScore: {
+    compatibility: 0.9,
+    opening: 0.8,
+    arc: 0.8,
+    pacing: 0.8,
+    finale: 0.8,
+    durationFit: 1,
+    safety: 0.9,
+    preference: 0.7,
+    originality: 0.8,
+    overall: 0.85,
+  },
   plan: {
     schemaVersion: 1,
     arrangementVersion: 1,

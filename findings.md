@@ -73,6 +73,50 @@
   invalid structural-role evidence. Old analyzer output remains readable but
   is not reused as current analysis.
 
+## 2026-07-26 — Phase 4 whole-journey planning audit
+
+- Both the general order strategies and AI Best Mix curation still construct
+  an order one outgoing edge at a time. Different seeds/objectives provide
+  variety, but no component scores the complete route before committing to its
+  intermediate choices.
+- Existing comparison safeguards are valuable and will be retained:
+  arrangement history survives checkpoints, exact option identity is bounded,
+  duplicate plans are rejected before rendering, and a second draft must make
+  a material order/handoff/section/timing/style change.
+- The global optimizer should replace only local route enumeration. It must
+  continue selecting from the same registered transition matrix and feed the
+  existing strict validated-option authority, provider choice, rendering, and
+  three-draft limit.
+- Added a bounded complete-route planner with four objectives. It scores
+  compatibility, opening quality, whole-route energy shape, pacing, finale,
+  duration fit, transition safety, user priority, and distance from prior
+  orders. A synthetic greedy trap proves it can reject the strongest immediate
+  edge when that choice produces a weaker complete ending.
+- General medley strategies and AI Best Mix now consume globally scored routes.
+  AI Best Mix still enforces minimum/maximum count plus must/prefer/optional
+  choices, but its provider menu now carries the complete-route score
+  breakdown instead of an average of greedy next-edge choices.
+
+## 2026-07-26 — Phase 4 completion
+
+- General Automatic strategies and AI Best Mix now use one bounded global
+  route planner. It scores complete routes across compatibility, opening,
+  energy arc, pacing, finale, actual candidate timing, safety, preference, and
+  originality while retaining strict registered transition authority.
+- Arrangement option generation now ranks locally valid target-length plans by
+  their complete musical journey, then retains a diverse bounded menu for the
+  required OpenRouter choice. OpenRouter still cannot combine or edit options.
+- Draft originality is a local invariant, not prompt advice. Normalized order,
+  transition, section, timing, and character distance must clear a material
+  threshold against every earlier arrangement in checkpoint history.
+- Synthetic regressions prove the planner escapes a greedy-route trap,
+  near-duplicate wording changes score zero, and a third draft cannot repeat
+  either of its predecessors.
+- Focused planner, curation, intelligence, orchestrator, payload, and
+  TypeScript checks passed. The complete mocked `npm test` gate passed, with
+  the provider request audit unchanged at 14,361 bytes / 4,779 estimated
+  tokens and no live provider call.
+
 ## 2026-07-26 — Medley intelligence upgrade
 
 - The current analyzer already exposes tempo, beat/downbeat confidence, a

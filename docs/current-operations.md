@@ -71,6 +71,8 @@ and a v3 checkpoint is preserved rather than resumed as v4.
   at each candidate section's entry and exit.
 - Confidence-rated intro, verse-like, chorus-like, breakdown, build, drop,
   outro, and unknown structural roles.
+- Bounded complete-route planning across compatibility, opening, energy arc,
+  pacing, finale, target duration, safety, preference, and originality.
 - Style: smooth transitions.
 - Target: 10 minutes; crossfade: 5 seconds.
 - Manual capability: `contained`.
@@ -115,7 +117,10 @@ Targeted corrections may use only the remaining candidate capacity, up to the
 hard limit of three preserved drafts. The server offers exact, versioned
 correction presets; the provider can select one offered preset for one named
 transition but cannot invent timestamps, change several transitions, or repeat
-an identical plan. Every earlier candidate remains registered and visible.
+an identical plan. A normalized local distance measure compares order,
+transition authority, sections, timing, and transition character against every
+earlier arrangement; a near-duplicate fails before rendering. Every earlier
+candidate remains registered and visible.
 
 ### AI Best Mix alternative
 
@@ -128,7 +133,9 @@ Prefer, or Optional. Minimum and maximum subset sizes are explicit controls.
 Local analysis builds bounded, connected subset/order options using measured
 tempo, 4/8/16-bar phrase hierarchy, confidence-gated vocal collision risk,
 section-local harmonic confidence/stability, structural-role estimates,
-energy, transition compatibility, and risk. OpenRouter
+energy, transition compatibility, and risk. The route planner evaluates a
+complete opening-to-finale journey rather than greedily choosing the strongest
+next handoff. OpenRouter
 must choose exactly one of those complete options through the required
 `select_ai_best_mix` tool (or the existing strict JSON-Schema recovery path);
 it cannot add, remove, or reorder IDs. Only the chosen subset is then registered
@@ -137,12 +144,15 @@ candidate-preservation, and finalization contracts remain unchanged.
 
 AI Best Mix aims to fill the three-draft limit with materially different safe
 arrangements. Its local option menu represents smooth journey, dynamic arc,
-and tasteful contrast objectives. A later draft must change the track order,
-multiple handoffs, or a clearly audible section/timeline/transition character;
-notes-only and near-duplicate plans are rejected. Arrangement history is stored
-in the checkpoint so resume cannot unknowingly repeat an earlier draft. If
-three safe distinct plans do not exist, every completed draft is preserved and
-the workflow explains that it could not create another option.
+and tasteful contrast objectives, with explicit complete-route compatibility,
+opening, arc, pacing, finale, duration-fit, safety, preference, and originality
+scores. A later draft must clear the local measurable distance threshold
+against every earlier plan by changing track order, handoffs, sections, timing,
+or transition character; notes-only and near-duplicate plans are rejected.
+Arrangement history is stored in the checkpoint so resume cannot unknowingly
+repeat an earlier draft. If three safe distinct plans do not exist, every
+completed draft is preserved and the workflow explains that it could not
+create another option.
 
 ## Candidate Review and completion truth
 

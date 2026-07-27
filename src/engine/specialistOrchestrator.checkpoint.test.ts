@@ -262,6 +262,8 @@ const validatedOptions = buildValidatedArrangementOptions(
 );
 assert.equal(validatedOptions.length, 1);
 assert.equal(validatedOptions[0].estimatedDurationSec, 106);
+assert.ok(validatedOptions[0].journeyScore.overall > 0);
+assert.ok(validatedOptions[0].journeyScore.safety > 0);
 assert.match(validatedOptions[0].plan.strategy, /validated arrangement option/i);
 const constrainedArrangementPayload = buildArrangementStageData(
   { ...projectBrief, targetDurationSec: 106 },
@@ -274,6 +276,10 @@ assert.match(constrainedArrangementPayload.task, /musically intentional complete
 assert.match(
   constrainedArrangementPayload.selectionRules.join(" "),
   /without changing any field/i,
+);
+assert.match(
+  constrainedArrangementPayload.selectionRules.join(" "),
+  /opening, arc, pacing, finale/i,
 );
 assert.deepEqual(
   getAutomaticProviderAttempts("arrangement", {

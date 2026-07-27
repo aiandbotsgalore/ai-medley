@@ -10,7 +10,7 @@ human selection, and honest completion state.
 - [x] Phase 0: Create a recoverable code checkpoint and verify the current baseline.
 - [x] Phase 2: Add bounded time-varying harmony and confidence-rated structural roles.
 - [x] Phase 3: Register, verify, score, and expose rendered transition previews.
-- [ ] Phase 4: Complete bounded whole-journey planning and measurable draft originality.
+- [x] Phase 4: Complete bounded whole-journey planning and measurable draft originality.
 - [ ] Phase 5: Add append-only, explicit, explainable preference learning and reset.
 - [ ] Phase 6: Run focused, full mocked, build, production, synthetic audio, restart, integrity, and browser gates.
 
@@ -18,7 +18,7 @@ Previously completed:
 
 - [x] Phase 1: Add phrase-aware boundaries and confidence-gated vocal-collision avoidance.
 
-Current phase: Phase 4 global planning and draft originality.
+Current phase: Phase 5 append-only, explicit, explainable taste learning.
 
 Execution rule: finish and test each phase before beginning the next. Continue
 autonomously between phases; stop only for protected-data risk, unapproved

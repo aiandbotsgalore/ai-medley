@@ -1,7 +1,7 @@
 # Medley Intelligence Upgrade Plan
 
-Status: active — phrase/vocal, harmonic/structural, and transition-audition
-stages complete; global planning and diversity are next
+Status: active — phrase/vocal, harmonic/structural, transition-audition, and
+global-planning stages complete; taste learning is next
 
 ## Goal
 
@@ -57,9 +57,11 @@ The implementation remains local-first:
 
 ### Phase 4 — Global planning and diversity
 
-- Optimize the complete sequence instead of choosing the next edge greedily.
-- Score opening, arc, pacing, finale, total duration, compatibility, and risk.
-- Enforce measurable distance from previous plans so drafts are real options.
+- [x] Optimize the complete sequence instead of choosing the next edge greedily.
+- [x] Score opening, arc, pacing, finale, total duration, compatibility, and
+  risk.
+- [x] Enforce measurable distance from every previous plan so drafts are real
+  options.
 
 ### Phase 5 — Taste learning
 

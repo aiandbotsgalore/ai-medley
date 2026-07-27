@@ -707,6 +707,16 @@
   assertion before its unrelated live OpenRouter review step returned 402 for
   insufficient minimum balance. That provider-only gate remains outstanding;
   no paid call or credential change was attempted.
+- Phase 4 core planner implemented: bounded global beam search, explicit
+  journey score breakdown, normalized track-order/arrangement distance, greedy
+  trap regression, global general strategies, and global AI Best Mix subset
+  curation. Focused planner, curation, intelligence, and TypeScript tests pass.
+- Phase 4 complete: the arrangement-option compiler now uses globally planned
+  routes, rescoring actual locally authorized transition variants for complete
+  journey quality and target timing. Every later draft must clear a normalized
+  originality threshold against all prior arrangements, including after
+  restart. The full mocked suite, payload audit, release contract, and
+  TypeScript checks pass.
 - Created the active staged plan and began Phase 0 contract tracing.
 - Located the analyzer, persistence contract, design scoring, AI Best Mix
   curation, and route/operator contracts.

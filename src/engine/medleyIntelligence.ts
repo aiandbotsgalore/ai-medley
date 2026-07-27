@@ -1,3 +1,5 @@
+import { planGlobalTrackJourneys } from "./medleyJourneyPlanner";
+
 export type MedleyFactName =
   | "duration"
   | "rms_energy"
@@ -1952,44 +1954,6 @@ export function buildTransitionMatrix(
   return matrix.sort((a, b) => b.score - a.score);
 }
 
-function greedyOrder(
-  tracks: TrackIntelligence[],
-  matrix: TransitionScore[],
-  seed: TrackIntelligence,
-  strategy: "smooth" | "lift" | "contrast",
-) {
-  const remaining = new Set(tracks.map((track) => track.profile.trackId));
-  const order = [seed.profile.trackId];
-  remaining.delete(seed.profile.trackId);
-
-  while (remaining.size) {
-    const current = order[order.length - 1];
-    const candidates = matrix.filter(
-      (item) => item.fromTrackId === current && remaining.has(item.toTrackId),
-    );
-    const sorted = candidates.sort((a, b) => {
-      const aScore =
-        strategy === "smooth"
-          ? a.scores.smoothBlend
-          : strategy === "lift"
-            ? a.scores.energyLift + a.scores.buildTransition
-            : a.scores.surpriseContrast;
-      const bScore =
-        strategy === "smooth"
-          ? b.scores.smoothBlend
-          : strategy === "lift"
-            ? b.scores.energyLift + b.scores.buildTransition
-            : b.scores.surpriseContrast;
-      return bScore - aScore;
-    });
-    const next = sorted[0]?.toTrackId || Array.from(remaining)[0];
-    order.push(next);
-    remaining.delete(next);
-  }
-
-  return order;
-}
-
 function buildStrategy(
   strategyId: MedleyOrderStrategy["strategyId"],
   title: string,
@@ -2118,23 +2082,63 @@ export function buildOrderStrategies(
   tracks: TrackIntelligence[],
   matrix: TransitionScore[],
   wisdom: any[] = [],
+  recommendedGlobalIntros: SectionScore[] = [],
+  recommendedGlobalFinales: SectionScore[] = [],
 ): MedleyOrderStrategy[] {
   if (!tracks.length) return [];
-  const byEnergy = [...tracks].sort(
-    (a, b) => a.profile.averageEnergy - b.profile.averageEnergy,
-  );
   const byHook = [...tracks].sort(
     (a, b) =>
       (bestSection(b, "hookStrength")?.scores.hookStrength ?? 0) -
       (bestSection(a, "hookStrength")?.scores.hookStrength ?? 0),
   );
-  const lowSeed = byEnergy[0];
-  const highSeed = byHook[0] || tracks[0];
-
-  const smoothOrder = greedyOrder(tracks, matrix, lowSeed, "smooth");
-  const liftOrder = greedyOrder(tracks, matrix, lowSeed, "lift");
-  const contrastOrder = greedyOrder(tracks, matrix, highSeed, "contrast");
-  const intensityOrder = [...byHook].map((track) => track.profile.trackId);
+  const allTrackIds = tracks.map((track) => track.profile.trackId);
+  const globalJourneys = planGlobalTrackJourneys(
+    {
+      schemaVersion: "medley_design_v1",
+      source: "local_medley_intelligence",
+      userConstraints: {},
+      tracks: tracks.map((track) => track.profile),
+      sections: tracks.flatMap((track) => track.sections),
+      localFacts: tracks.flatMap((track) => track.localFacts),
+      heuristicGuesses: tracks.flatMap((track) => track.heuristicGuesses),
+      sectionScores: tracks.flatMap((track) => track.sectionScores),
+      transitionMatrixSummary: matrix,
+      recommendedStrategies: [],
+      recommendedGlobalIntros,
+      recommendedGlobalFinales,
+      warnings: [],
+      aiRules: {
+        mustUseProvidedTimestamps: true,
+        mustDistinguishFactsFromGuesses: true,
+        mustNotInventLyrics: true,
+        mustNotInventKey: true,
+        mustNotInventSongMeaning: true,
+      },
+    },
+    {
+      trackIds: allTrackIds,
+      minimumTracks: allTrackIds.length,
+      maximumTracks: allTrackIds.length,
+      targetDurationSec: allTrackIds.length * 52,
+      trackPriorities: Object.fromEntries(
+        allTrackIds.map((trackId) => [trackId, "must" as const]),
+      ),
+      maximumJourneys: 12,
+    },
+  );
+  const orderFor = (
+    objective:
+      | "balanced_journey"
+      | "smooth_journey"
+      | "dynamic_arc"
+      | "tasteful_contrast",
+  ) =>
+    globalJourneys.find((journey) => journey.objective === objective)
+      ?.orderedTrackIds ?? globalJourneys[0]?.orderedTrackIds ?? allTrackIds;
+  const smoothOrder = orderFor("smooth_journey");
+  const liftOrder = orderFor("dynamic_arc");
+  const contrastOrder = orderFor("tasteful_contrast");
+  const intensityOrder = orderFor("balanced_journey");
   const shortestOrder = [...tracks]
     .sort(
       (a, b) =>
@@ -2313,11 +2317,6 @@ export function buildMedleyDesignPayload(input: {
   wisdom?: any[]; // permanent accumulated cross-medley learning (never deleted)
 }): MedleyDesignPayload {
   const transitionMatrix = buildTransitionMatrix(input.tracks);
-  const strategies = buildOrderStrategies(
-    input.tracks,
-    transitionMatrix,
-    input.wisdom || [],
-  );
   const warnings = Array.from(
     new Set([
       ...input.tracks.flatMap((track) => track.warnings),
@@ -2405,6 +2404,13 @@ export function buildMedleyDesignPayload(input: {
     .sort((a, b) => b.total - a.total)
     .slice(0, 6)
     .map((item) => item.score);
+  const strategies = buildOrderStrategies(
+    input.tracks,
+    transitionMatrix,
+    input.wisdom || [],
+    introCandidates,
+    finaleCandidates,
+  );
 
   return {
     schemaVersion: "medley_design_v1",
