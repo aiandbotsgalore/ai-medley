@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   AlertCircle,
   Check,
@@ -150,7 +156,7 @@ function TransitionPreviewList({
             These are the exact verified handoff clips used to evaluate this draft.
           </p>
         </div>
-        <div className="text-xs text-[#687478]">
+        <div className="text-xs text-[var(--text-muted)]">
           {candidate.transitionPreviews.length} registered clip{candidate.transitionPreviews.length === 1 ? "" : "s"}
         </div>
       </div>
@@ -165,7 +171,7 @@ function TransitionPreviewList({
                 <div className="text-sm font-medium text-[#DDE4E6]">
                   Transition {preview.previewNumber}
                 </div>
-                <div className="mt-1 text-xs text-[#758084]">
+                <div className="mt-1 text-xs text-[var(--text-muted)]">
                   {formatDuration(preview.durationSec)}
                   {preview.correctionPreset
                     ? ` · ${preview.correctionPreset.replaceAll("_", " ")} correction`
@@ -197,7 +203,7 @@ function TransitionPreviewList({
             )}
             <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] text-[#7F8A8E] sm:grid-cols-4">
               <div>
-                <span className="block text-[#5F6A6E]">Peak</span>
+                <span className="block text-[var(--text-muted)]">Peak</span>
                 <span className="text-[#B4BEC1]">
                   {preview.quality.peakDbfs === null
                     ? "Unknown"
@@ -205,19 +211,19 @@ function TransitionPreviewList({
                 </span>
               </div>
               <div>
-                <span className="block text-[#5F6A6E]">Silence</span>
+                <span className="block text-[var(--text-muted)]">Silence</span>
                 <span className="text-[#B4BEC1]">
                   {Math.round(preview.quality.silenceRatio * 100)}%
                 </span>
               </div>
               <div>
-                <span className="block text-[#5F6A6E]">Tone change</span>
+                <span className="block text-[var(--text-muted)]">Tone change</span>
                 <span className="text-[#B4BEC1]">
                   {Math.round(preview.quality.spectralShock * 100)}%
                 </span>
               </div>
               <div>
-                <span className="block text-[#5F6A6E]">Vocal overlap</span>
+                <span className="block text-[var(--text-muted)]">Vocal overlap</span>
                 <span className="text-[#B4BEC1]">
                   {preview.quality.vocalCollisionRisk === null
                     ? "Unknown"
@@ -255,15 +261,15 @@ function TechnicalDetails({ candidate }: { candidate: CandidateReviewItem }) {
       <div className="space-y-4 pb-5 text-xs text-[#889397]">
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
-            <div className="text-[#616D72]">File size</div>
+            <div className="text-[var(--text-muted)]">File size</div>
             <div className="mt-1 text-[#C8D0D2]">{formatBytes(candidate.sizeBytes)}</div>
           </div>
           <div>
-            <div className="text-[#616D72]">Created</div>
+            <div className="text-[var(--text-muted)]">Created</div>
             <div className="mt-1 text-[#C8D0D2]">{new Date(candidate.createdAt).toLocaleString()}</div>
           </div>
           <div>
-            <div className="text-[#616D72]">Review service</div>
+            <div className="text-[var(--text-muted)]">Review service</div>
             <div className="mt-1 break-words text-[#C8D0D2]">
               {candidate.reviewModel ? `OpenRouter · ${candidate.reviewModel}` : "Not reviewed"}
             </div>
@@ -271,14 +277,14 @@ function TechnicalDetails({ candidate }: { candidate: CandidateReviewItem }) {
         </div>
         {notices.length > 0 && (
           <div>
-            <div className="text-[#616D72]">Notices</div>
+            <div className="text-[var(--text-muted)]">Notices</div>
             <ul className="mt-2 space-y-1 text-[#C8D0D2]">
               {notices.map((notice) => <li key={notice}>• {notice}</li>)}
             </ul>
           </div>
         )}
         <div className="rounded-lg border border-white/10 bg-black/25 p-3">
-          <div className="break-all font-mono text-[11px] leading-relaxed text-[#727E82]">
+          <div className="break-all font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
             {candidate.outputPath}
           </div>
           <div className="mt-3">
@@ -328,6 +334,20 @@ export default function CandidateReviewPanel({
   const [preferenceTagsByCandidate, setPreferenceTagsByCandidate] = useState<
     Record<string, MedleyPreferenceTag[]>
   >({});
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const activeElement = document.activeElement as HTMLElement | null;
+    if (
+      activeElement &&
+      activeElement !== document.body &&
+      activeElement.isConnected
+    ) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => titleRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [projection.sessionId]);
 
   useEffect(() => {
     if (!projection.candidates.some((candidate) => candidate.candidateId === activeCandidateId)) {
@@ -391,7 +411,9 @@ export default function CandidateReviewPanel({
             {counterLabel}
           </div>
           <h2
+            ref={titleRef}
             id="candidate-review-title"
+            tabIndex={-1}
             className="text-balance text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl md:text-5xl"
           >
             {projection.title}

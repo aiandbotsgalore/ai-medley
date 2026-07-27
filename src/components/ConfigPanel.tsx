@@ -422,7 +422,7 @@ export default function ConfigPanel({
         role="dialog"
         aria-modal="true"
         aria-labelledby="configuration-title"
-        className="bg-[#111] border border-[#333] rounded-2xl w-full max-w-2xl mx-3 shadow-2xl max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
+        className="bg-[var(--surface-panel)] border border-white/12 rounded-2xl w-full max-w-2xl mx-3 shadow-2xl max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/10 shrink-0 bg-[#131313]">
           <div>
@@ -438,7 +438,7 @@ export default function ConfigPanel({
             type="button"
             onClick={onClose}
             aria-label="Cancel settings changes"
-            className="w-11 h-11 flex items-center justify-center rounded text-[#AAA] hover:text-white"
+            className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-white"
           >
             <X className="w-5 h-5" />
           </button>
@@ -493,7 +493,7 @@ export default function ConfigPanel({
 
         {local.modelMode === "automatic" && (
           <section className="mb-5" aria-labelledby="automatic-workflow-heading">
-            <div id="automatic-workflow-heading" className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-[#999]">
+            <div id="automatic-workflow-heading" className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
               Automatic workflow
             </div>
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Automatic workflow">
@@ -502,33 +502,33 @@ export default function ConfigPanel({
                 role="radio"
                 aria-checked={local.automaticStrategy === "all-selected"}
                 onClick={() => update({ automaticStrategy: "all-selected" })}
-                className={`min-h-[112px] rounded-xl border p-4 text-left transition ${local.automaticStrategy === "all-selected" ? "border-[#52E7F2]/70 bg-[#52E7F2]/[0.07] text-white" : "border-white/10 bg-[#0A0A0A] text-[#A8B1B4] hover:border-white/25"}`}
+                className={`min-h-[112px] rounded-xl border p-4 text-left transition ${local.automaticStrategy === "all-selected" ? "border-[var(--signal-verified)]/70 bg-[var(--signal-verified)]/[0.07] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
               >
-                <ListMusic className="h-5 w-5 text-[#52E7F2]" />
+                <ListMusic className="h-5 w-5 text-[var(--signal-verified)]" />
                 <span className="mt-3 block text-sm font-semibold">Automatic</span>
-                <span className="mt-1 block text-[10px] leading-4 text-[#818B8F]">Uses every track you select and finds the safest complete arrangement.</span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Uses every track you select and finds the safest complete arrangement.</span>
               </button>
               <button
                 type="button"
                 role="radio"
                 aria-checked={local.automaticStrategy === "ai-best-mix"}
                 onClick={() => update({ automaticStrategy: "ai-best-mix" })}
-                className={`relative min-h-[112px] overflow-hidden rounded-xl border p-4 text-left transition ${local.automaticStrategy === "ai-best-mix" ? "border-[#F7B955]/75 bg-[#F7B955]/[0.08] text-white" : "border-white/10 bg-[#0A0A0A] text-[#A8B1B4] hover:border-white/25"}`}
+                className={`relative min-h-[112px] overflow-hidden rounded-xl border p-4 text-left transition ${local.automaticStrategy === "ai-best-mix" ? "border-[var(--signal-creative)]/75 bg-[var(--signal-creative)]/[0.08] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
               >
                 <span aria-hidden="true" className="absolute right-0 top-0 h-14 w-24 bg-[radial-gradient(circle_at_top_right,rgba(247,185,85,0.2),transparent_65%)]" />
-                <Sparkles className="h-5 w-5 text-[#F7B955]" />
+                <Sparkles className="h-5 w-5 text-[var(--signal-creative)]" />
                 <span className="mt-3 block text-sm font-semibold">AI Best Mix</span>
-                <span className="mt-1 block text-[10px] leading-4 text-[#918A7D]">Treats your selection as a pool, chooses the strongest musical subset, and aims for three distinct drafts.</span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Treats your selection as a pool, chooses the strongest musical subset, and aims for three distinct drafts.</span>
               </button>
             </div>
 
             {local.automaticStrategy === "ai-best-mix" && (
-              <div className="mt-3 rounded-xl border border-[#F7B955]/20 bg-[#100E0A] p-4">
-                <p className="text-[10px] leading-5 text-[#B7AA94]">
+              <div className="mt-3 rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.035] p-4">
+                <p className="text-xs leading-5 text-[var(--text-secondary)]">
                   Unchecked library tracks are excluded. For selected tracks, tell the curator what it may leave out.
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-3">
-                  <label className="text-[10px] text-[#AAA]">
+                  <label className="text-xs text-[var(--text-secondary)]">
                     Minimum tracks
                     <input
                       type="number"
@@ -536,10 +536,10 @@ export default function ConfigPanel({
                       max={Math.max(2, selectedTracks.length)}
                       value={local.aiBestMixMinimumTracks}
                       onChange={(event) => update({ aiBestMixMinimumTracks: Math.max(2, Number(event.target.value) || 2) })}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[#F7B955]/70 focus:outline-none"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[var(--signal-creative)]/70 focus:outline-none"
                     />
                   </label>
-                  <label className="text-[10px] text-[#AAA]">
+                  <label className="text-xs text-[var(--text-secondary)]">
                     Maximum tracks
                     <input
                       type="number"
@@ -547,7 +547,7 @@ export default function ConfigPanel({
                       max={Math.max(2, selectedTracks.length)}
                       value={local.aiBestMixMaximumTracks}
                       onChange={(event) => update({ aiBestMixMaximumTracks: Math.max(2, Number(event.target.value) || 2) })}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[#F7B955]/70 focus:outline-none"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-black/30 px-3 text-sm text-white focus:border-[var(--signal-creative)]/70 focus:outline-none"
                     />
                   </label>
                 </div>
@@ -555,7 +555,7 @@ export default function ConfigPanel({
                   <div className="mt-4 space-y-2" aria-label="AI Best Mix track priorities">
                     {selectedTracks.map((track) => (
                       <label key={track.id} className="grid min-h-11 grid-cols-[1fr_108px] items-center gap-3 rounded-lg border border-white/[0.07] bg-black/20 px-3">
-                        <span className="truncate text-[10px] text-[#C9C1B4]" title={track.originalName}>{track.originalName}</span>
+                        <span className="truncate text-xs text-[var(--text-secondary)]" title={track.originalName}>{track.originalName}</span>
                         <select
                           aria-label={`${track.originalName} priority`}
                           value={local.aiBestMixTrackPriorities[track.id] ?? "optional"}
@@ -565,7 +565,7 @@ export default function ConfigPanel({
                               [track.id]: event.target.value as AiBestMixTrackPriority,
                             },
                           })}
-                          className="min-h-9 rounded-md border border-white/15 bg-[#111] px-2 text-[10px] text-[#D8D0C3] focus:border-[#F7B955]/70 focus:outline-none"
+                          className="min-h-11 rounded-md border border-white/15 bg-[var(--surface-base)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--signal-creative)]/70 focus:outline-none"
                         >
                           <option value="must">Must include</option>
                           <option value="prefer">Prefer</option>
@@ -592,20 +592,20 @@ export default function ConfigPanel({
                   type="button"
                   aria-pressed={local.provider === provider}
                   onClick={() => update({ provider, model: getDefaultModelForProvider(provider) })}
-                  className={`min-h-11 rounded-lg border px-3 text-left text-[11px] font-semibold transition-colors ${local.provider === provider ? "border-[#00F0FF] bg-[#00F0FF]/5 text-[#8BEAF2]" : "border-[#333] text-[#AAA] hover:border-[#555]"}`}
+                  className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${local.provider === provider ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
                 >
                   {provider === "gemini" ? "Google Gemini" : "OpenRouter"}
                 </button>
               ))}
             </div>
-            <label htmlFor="config-model" className="block mt-3 text-[10px] text-[#AAA] mb-1">
+            <label htmlFor="config-model" className="block mt-3 text-xs text-[var(--text-secondary)] mb-1">
               Model
             </label>
             <select
               id="config-model"
               value={local.model}
               onChange={(event) => update({ model: event.target.value })}
-              className="w-full min-h-11 bg-[#0A0A0A] border border-[#444] rounded-lg px-3 text-[11px] text-[#CCC] focus:border-[#00F0FF]/50 focus:outline-none"
+              className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 text-sm text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
             >
               {(local.provider === "gemini" ? GEMINI_MODELS : OPENROUTER_MODELS).map((model) => (
                 <option key={model.id} value={model.id}>{model.label}</option>
@@ -645,9 +645,9 @@ export default function ConfigPanel({
                 ? "sk-or-v1-..."
                 : "AIza..."
             }
-            className="w-full min-h-11 bg-[#0A0A0A] border border-[#444] rounded-lg px-3 py-2.5 text-[11px] text-[#CCC] placeholder:text-[#888] focus:border-[#00F0FF]/50 focus:outline-none"
+            className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
           />
-          <div className="mt-1 text-[9px] text-[#555]">
+          <div className="mt-1 text-xs text-[var(--text-muted)]">
             API keys are kept in memory for this run and are not saved to browser storage.
             {(local.modelMode === "automatic" || local.provider === "openrouter"
               ? local.openrouterApiKey
@@ -668,7 +668,7 @@ export default function ConfigPanel({
                   !local.openrouterApiKey ||
                   local.openrouterApiKey === SERVER_MANAGED_API_KEY
                 }
-                className="min-h-11 px-3 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#8BEAF2] hover:text-white hover:border-[#00F0FF]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="min-h-11 px-3 rounded-lg border border-[var(--signal-creative)]/35 bg-[var(--signal-creative)]/5 text-xs font-semibold text-[var(--signal-creative)] hover:text-white hover:border-[var(--signal-creative)]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {keySaveState === "saving" ? "Saving…" : "Save on this computer"}
               </button>
@@ -679,14 +679,14 @@ export default function ConfigPanel({
                   preflightState === "checking" ||
                   local.openrouterApiKey !== SERVER_MANAGED_API_KEY
                 }
-                className="min-h-11 px-3 rounded-lg border border-[#8BEAF2]/35 bg-[#8BEAF2]/5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#8BEAF2] hover:text-white hover:border-[#8BEAF2]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="min-h-11 px-3 rounded-lg border border-[var(--signal-verified)]/35 bg-[var(--signal-verified)]/5 text-xs font-semibold text-[var(--signal-verified)] hover:text-white hover:border-[var(--signal-verified)]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {preflightState === "checking" ? "Checking…" : "Test connection"}
               </button>
               <span
                 role="status"
                 aria-live="polite"
-                className={`text-[10px] ${keySaveState === "error" || preflightState === "error" ? "text-red-300" : "text-emerald-300"}`}
+                className={`text-xs ${keySaveState === "error" || preflightState === "error" ? "text-red-300" : "text-emerald-300"}`}
               >
                 {keySaveState === "saved"
                   ? "Saved server-side for future sessions."
@@ -694,7 +694,7 @@ export default function ConfigPanel({
               </span>
             </div>
             {local.openrouterApiKey !== SERVER_MANAGED_API_KEY && (
-              <p className="mt-1 text-[9px] text-[#777]">
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
                 Save the key on this computer before running the server-managed connection check.
               </p>
             )}
@@ -712,14 +712,14 @@ export default function ConfigPanel({
               requests through OpenRouter. Rendering and source analysis remain
               local.
             </p>
-            <label htmlFor="automatic-openrouter-fallback-model" className="block mt-3 text-[10px] text-[#AAA] mb-1">
+            <label htmlFor="automatic-openrouter-fallback-model" className="block mt-3 text-xs text-[var(--text-secondary)] mb-1">
               OpenRouter model
             </label>
             <select
               id="automatic-openrouter-fallback-model"
               value={local.automaticOpenRouterFallbackModel ?? getDefaultModelForProvider("openrouter")}
               onChange={(event) => update({ automaticOpenRouterFallbackModel: event.target.value })}
-              className="w-full min-h-11 bg-[#0A0A0A] border border-[#444] rounded-lg px-3 text-[11px] text-[#CCC] focus:border-[#00F0FF]/50 focus:outline-none"
+              className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 text-sm text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
             >
               {OPENROUTER_MODELS.map((model) => (
                 <option key={model.id} value={model.id}>{model.label}</option>
@@ -729,10 +729,10 @@ export default function ConfigPanel({
         )}
 
         <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
-          <div className="text-[10px] uppercase tracking-widest text-[#777] font-semibold">
+          <div className="text-xs font-semibold text-[var(--text-secondary)]">
             Audio analysis
           </div>
-          <p className="mt-1 text-[10px] text-[#AAA]">
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
             {local.audioAnalysisMode === "local"
               ? "Local-only analysis is on. Your music stays on this computer."
               : "Your advanced audio-analysis preference is active."}
@@ -741,7 +741,7 @@ export default function ConfigPanel({
 
         {/* Style Presets */}
         <div className="mb-5">
-          <div className="block text-[11px] uppercase tracking-widest text-[#999] mb-2 font-semibold">
+          <div className="block text-xs text-[var(--text-secondary)] mb-2 font-semibold">
             Medley Style
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Medley style">
@@ -751,19 +751,19 @@ export default function ConfigPanel({
                 type="button"
                 aria-pressed={local.style === s.id}
                 onClick={() => update({ style: s.id as any })}
-                className={`w-full min-h-0 p-3 rounded-lg border text-left transition-all flex items-start gap-2 ${local.style === s.id ? "border-[#00F0FF] bg-[#00F0FF]/5" : "border-[#222] bg-[#0A0A0A] hover:border-[#444]"}`}
+                className={`w-full min-h-11 p-3 rounded-lg border text-left transition-all flex items-start gap-2 ${local.style === s.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/10 bg-[var(--surface-base)] hover:border-white/25"}`}
               >
                 <div
                   aria-hidden="true"
-                  className={`w-2 h-2 rounded-full ${local.style === s.id ? "bg-[#00F0FF]" : "bg-[#333]"}`}
+                  className={`w-2 h-2 rounded-full ${local.style === s.id ? "bg-[var(--signal-creative)]" : "bg-white/20"}`}
                 />
                 <div>
                   <div
-                    className={`text-[11px] font-bold ${local.style === s.id ? "text-[#00F0FF]" : "text-[#AAA]"}`}
+                    className={`text-xs font-bold ${local.style === s.id ? "text-[var(--signal-creative)]" : "text-[var(--text-secondary)]"}`}
                   >
                     {s.label}
                   </div>
-                  <div className="text-[9px] text-[#555]">{s.desc}</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">{s.desc}</div>
                 </div>
               </button>
             ))}
@@ -787,9 +787,9 @@ export default function ConfigPanel({
                 onChange={(e) =>
                   update({ targetDuration: parseInt(e.target.value) })
                 }
-                className="flex-1 accent-[#00F0FF]"
+                className="flex-1 accent-[var(--signal-creative)]"
               />
-              <span className="text-[11px] font-mono text-[#00F0FF] w-8 text-right">
+              <span className="text-xs font-mono text-[var(--signal-creative)] w-8 text-right">
                 {local.targetDuration}m
               </span>
             </div>
@@ -809,9 +809,9 @@ export default function ConfigPanel({
                 onChange={(e) =>
                   update({ crossfadeDuration: parseInt(e.target.value) })
                 }
-                className="flex-1 accent-[#00F0FF]"
+                className="flex-1 accent-[var(--signal-creative)]"
               />
-              <span className="text-[11px] font-mono text-[#00F0FF] w-8 text-right">
+              <span className="text-xs font-mono text-[var(--signal-creative)] w-8 text-right">
                 {local.crossfadeDuration}s
               </span>
             </div>
@@ -826,7 +826,7 @@ export default function ConfigPanel({
             local.style === "custom"
           }
         >
-          <summary className="cursor-pointer text-[10px] uppercase tracking-widest text-[#777] font-semibold">
+          <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[var(--text-secondary)]">
             Advanced controls
           </summary>
           <div className="mt-3 space-y-5">
@@ -839,10 +839,10 @@ export default function ConfigPanel({
                     type="button"
                     aria-pressed={local.audioAnalysisMode === mode.id}
                     onClick={() => update({ audioAnalysisMode: mode.id })}
-                    className={`p-3 rounded-lg border text-left transition-all ${local.audioAnalysisMode === mode.id ? "border-[#00F0FF] bg-[#00F0FF]/5" : "border-[#333] hover:border-[#555]"}`}
+                    className={`min-h-11 p-3 rounded-lg border text-left transition-all ${local.audioAnalysisMode === mode.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/15 hover:border-white/30"}`}
                   >
                     <div className="text-[10px] font-bold text-[#CCC]">{mode.label}</div>
-                    <div className="text-[9px] text-[#666] mt-0.5 leading-snug">{mode.desc}</div>
+                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5 leading-snug">{mode.desc}</div>
                   </button>
                 ))}
               </div>
@@ -858,10 +858,10 @@ export default function ConfigPanel({
                     type="button"
                     aria-pressed={local.style === style.id}
                     onClick={() => update({ style: style.id })}
-                    className={`p-3 rounded-lg border text-left transition-all ${local.style === style.id ? "border-[#00F0FF] bg-[#00F0FF]/5" : "border-[#333] hover:border-[#555]"}`}
+                    className={`min-h-11 p-3 rounded-lg border text-left transition-all ${local.style === style.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/15 hover:border-white/30"}`}
                   >
                     <div className="text-[10px] font-bold text-[#CCC]">{style.label}</div>
-                    <div className="text-[9px] text-[#666] mt-0.5">{style.desc}</div>
+                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{style.desc}</div>
                   </button>
                 ))}
               </div>
@@ -895,22 +895,22 @@ export default function ConfigPanel({
                   <div className="text-sm font-semibold text-white">
                     {tasteStatus.model.activeEventCount}
                   </div>
-                  <div className="mt-1 text-[9px] text-[#778287]">Active choices</div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">Active choices</div>
                 </div>
                 <div className="rounded-md border border-white/10 bg-black/20 p-2">
                   <div className="text-sm font-semibold text-emerald-200">
                     {tasteStatus.model.selectedCount}
                   </div>
-                  <div className="mt-1 text-[9px] text-[#778287]">Selected</div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">Selected</div>
                 </div>
                 <div className="rounded-md border border-white/10 bg-black/20 p-2">
                   <div className="text-sm font-semibold text-rose-200">
                     {tasteStatus.model.rejectedCount}
                   </div>
-                  <div className="mt-1 text-[9px] text-[#778287]">Rejected</div>
+                  <div className="mt-1 text-[10px] text-[var(--text-muted)]">Rejected</div>
                 </div>
               </div>
-              <div className="mt-3 text-[9px] uppercase tracking-wider text-[#667277]">
+              <div className="mt-3 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
                 {tasteStatus.model.modelVersion}
               </div>
               <ul className="mt-2 space-y-1 text-[10px] leading-5 text-[#9BA6A9]">
@@ -957,7 +957,7 @@ export default function ConfigPanel({
               onChange={(e) => update({ customInstructions: e.target.value })}
               rows={3}
               placeholder="e.g., Start with an upbeat track, build energy toward the middle, end mellow..."
-              className="w-full bg-[#0A0A0A] border border-[#222] rounded-lg p-3 text-[11px] text-[#CCC] placeholder:text-[#333] focus:border-[#00F0FF]/50 focus:outline-none resize-none"
+              className="w-full bg-[var(--surface-base)] border border-white/15 rounded-lg p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none resize-none"
             />
           </div>
         )}

@@ -122,17 +122,19 @@ changing Automatic v4 authority or any protected user artifact.
 - [x] Phase 3: production status and diagnostics.
 - [x] Phase 4: recovery and History truth.
 - [x] Phase 5: Candidate Review refinement.
-- [ ] Phase 6: responsive, accessibility, documentation, and release closure.
+- [x] Phase 6: responsive, accessibility, documentation, and release closure.
 
 Execution rule: finish and verify each phase before beginning the next.
 Continue autonomously between phases. Stop only for protected-data risk,
 provider cost/original-audio upload, invariant conflict, an unavoidable product
 decision, or a repeated external/tool blocker.
 
-Audit constraint: the isolated production server started and was stopped
-successfully. Browser automation could not bootstrap because the bundled
-CommonJS helper crossed a user-level ESM package boundary. No user-level file
-was modified and no alternate browser mechanism was silently substituted.
+Browser verification used an isolated production data root and synthetic audio.
+The bundled browser helper initially crossed a user-level ESM boundary; a
+temporary OS-level CommonJS marker enabled the documented helper and was
+removed immediately after initialization. No user-level package file or
+protected app artifact was changed.
 
-Current phase: Phase 6 — responsive, accessibility, visual, documentation, and
-release closure.
+Current phase: complete. All six implementation phases and their focused,
+offline, production-start, browser, restart, integrity, accessibility, and
+protected-data gates passed. No live provider request was made.

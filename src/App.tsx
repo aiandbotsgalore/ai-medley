@@ -2640,7 +2640,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--surface-deep)] text-[var(--text-primary)] selection:bg-[var(--signal-creative)]/25 md:h-[100dvh] overflow-y-auto overflow-x-hidden md:overflow-hidden flex flex-col">
+    <div className="min-h-[100dvh] bg-[var(--surface-deep)] text-[var(--text-primary)] selection:bg-[var(--signal-creative)]/25 lg:h-[100dvh] overflow-y-auto overflow-x-hidden lg:overflow-hidden flex flex-col">
       <Header
         status={status}
         provider={
@@ -2652,8 +2652,12 @@ export default function App() {
             : modelFallback.activeModel
         }
         currentRole={config.modelMode === "automatic" ? specialistRole : null}
-        currentTask={workflowPresentation.title}
-        tone={workflowPresentation.tone}
+        currentTask={
+          activeTab === "history"
+            ? "Browsing saved sessions"
+            : workflowPresentation.title
+        }
+        tone={activeTab === "history" ? "neutral" : workflowPresentation.tone}
         allowModelSwitch={config.modelMode === "manual"}
         onConfigClick={() => setShowConfig(true)}
         onForceModelSwitch={() => forceModelSwitchRef.current?.()}
@@ -2682,8 +2686,8 @@ export default function App() {
         />
       )}
 
-      <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-visible md:overflow-hidden">
-        {!isCandidateReviewView && (
+      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-visible lg:overflow-hidden">
+        {!isCandidateReviewView && activeTab === "workshop" && (
           <LibrarySidebar
             library={library}
             selectedTrackIds={selectedTrackIds}
@@ -2712,7 +2716,7 @@ export default function App() {
           />
         )}
 
-        <section className="flex-1 min-w-0 min-h-[70vh] md:min-h-0 flex flex-col bg-[#030303] overflow-hidden shadow-[inset_1px_0_0_rgba(255,255,255,0.03)]">
+        <section className="flex-1 min-w-0 min-h-[70vh] lg:min-h-0 flex flex-col bg-[var(--surface-deep)] overflow-hidden">
           {/* Tab bar */}
           <div role="tablist" aria-label="Workspace views" className="min-h-11 border-b border-[#1A1A1A] flex items-center px-4 gap-1 shrink-0 bg-[#0A0A0A]">
             {(["workshop", "history"] as const).map((tab) => (
@@ -2732,10 +2736,10 @@ export default function App() {
                   setActiveTab(next);
                   requestAnimationFrame(() => document.getElementById(`workspace-tab-${next}`)?.focus());
                 }}
-                className={`min-h-11 px-3 py-1 text-[11px] font-mono uppercase tracking-widest rounded transition-all ${
+                className={`min-h-11 px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
                   activeTab === tab
-                    ? "text-[#00F0FF] bg-[#00F0FF]/10 border border-[#00F0FF]/20"
-                    : "text-[#AAA] hover:text-white border border-transparent"
+                    ? "text-[var(--signal-creative)] bg-[var(--signal-creative)]/10 border border-[var(--signal-creative)]/20"
+                    : "text-[var(--text-secondary)] hover:text-white border border-transparent"
                 }`}
               >
                 {tab === "workshop" ? "Session" : "History"}
@@ -2748,17 +2752,17 @@ export default function App() {
               role="status"
               aria-live="polite"
               data-testid="new-session-ready"
-              className="shrink-0 border-b border-[#00F0FF]/20 bg-[#071316] px-4 md:px-5 py-3 flex items-center gap-3 animate-fade-in"
+              className="shrink-0 border-b border-[var(--signal-verified)]/20 bg-[var(--signal-verified)]/[0.045] px-4 py-3 sm:px-5 flex items-center gap-3 animate-fade-in"
             >
               <CircleCheck
                 aria-hidden="true"
-                className="w-4 h-4 text-[#00F0FF] shrink-0"
+                className="w-4 h-4 text-[var(--signal-verified)] shrink-0"
               />
               <div className="min-w-0">
-                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#B8F8FC]">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
                   Fresh session ready
                 </div>
-                <div className="text-[10px] text-[#699499] mt-0.5">
+                <div className="text-xs text-[var(--text-secondary)] mt-0.5">
                   Previous run state cleared. Your library and history are still available.
                 </div>
               </div>
@@ -2897,7 +2901,7 @@ export default function App() {
                       }}
                     />
                   </div>
-                  <div className="mt-1.5 text-[10px] font-mono text-[#444] text-right">
+                  <div className="mt-1.5 text-xs font-mono text-[var(--text-muted)] text-right">
                     {uploadProgress.current}/{uploadProgress.total}
                   </div>
                 </div>
@@ -2917,9 +2921,9 @@ export default function App() {
                     </div>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <button type="button" onClick={startMedley} disabled={!canStart || isUploading} className="min-h-11 rounded bg-red-300 px-4 text-[10px] font-bold uppercase text-black disabled:opacity-40">Retry AI</button>
-                    <button type="button" onClick={() => setShowConfig(true)} className="min-h-11 rounded border border-white/20 px-4 text-[10px] font-bold uppercase text-white">Change model</button>
-                    <button type="button" onClick={handleNewSession} className="min-h-11 rounded border border-white/20 px-4 text-[10px] font-bold uppercase text-[#BBB]">Cancel</button>
+                    <button type="button" onClick={startMedley} disabled={!canStart || isUploading} className="min-h-11 rounded-lg bg-red-300 px-4 text-xs font-bold text-black disabled:opacity-40">Retry AI</button>
+                    <button type="button" onClick={() => setShowConfig(true)} className="min-h-11 rounded-lg border border-white/20 px-4 text-xs font-bold text-white">Change model</button>
+                    <button type="button" onClick={handleNewSession} className="min-h-11 rounded-lg border border-white/20 px-4 text-xs font-bold text-[var(--text-secondary)]">Cancel</button>
                   </div>
                   <div className="mt-4 text-[var(--text-primary)]">
                     {renderDiagnostics(false)}
@@ -2929,22 +2933,22 @@ export default function App() {
 
               {/* Checkpoint resume banner */}
               {checkpoints.length > 0 && (
-                <div className="mt-6 w-full border border-[#00F0FF]/20 bg-[#00F0FF]/[0.03] rounded-xl p-4">
-                  <div className="text-[10px] font-mono uppercase tracking-widest text-[#00F0FF] font-bold mb-3">
+                <section aria-labelledby="interrupted-sessions-title" className="mt-6 w-full rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.035] p-4">
+                  <h3 id="interrupted-sessions-title" className="mb-3 text-xs font-semibold text-[var(--signal-creative)]">
                     Interrupted Sessions
-                  </div>
+                  </h3>
                   {checkpoints.map((cp) => (
                     <div
                       key={cp.sessionId}
-                      className="flex items-center gap-3 py-2 border-t border-white/5 first:border-t-0"
+                      className="flex flex-wrap items-center gap-3 border-t border-white/5 py-3 first:border-t-0"
                     >
                       <div className="flex-1 min-w-0">
-                        <div className="text-[11px] text-white font-mono truncate">
+                        <div className="truncate text-xs font-semibold text-white">
                           {"workflowMode" in cp
                             ? cp.activeModel || "Automatic Specialist Team"
                             : cp.model}
                         </div>
-                        <div className="text-[10px] text-[#555] font-mono">
+                        <div className="mt-1 text-xs text-[var(--text-muted)]">
                           {"workflowMode" in cp
                             ? `${stageLabels[cp.stage]} · correction ${cp.correctionCount}/${MAX_CORRECTION_RETRIES}`
                             : `Iteration ${cp.iterations} · ${cp.currentPhase || "Unknown phase"}`}
@@ -2954,19 +2958,19 @@ export default function App() {
                       </div>
                       <button
                         onClick={() => resumeFromCheckpoint(cp)}
-                        className="shrink-0 px-3 py-1 text-[10px] font-mono uppercase tracking-wider border border-[#00F0FF]/50 text-[#00F0FF] rounded hover:bg-[#00F0FF]/10 transition-all"
+                        className="min-h-11 shrink-0 rounded-lg border border-[var(--signal-creative)]/45 px-3 text-xs font-semibold text-[var(--signal-creative)] transition hover:bg-[var(--signal-creative)]/10"
                       >
                         Resume
                       </button>
                       <button
                         onClick={() => discardCheckpoint(cp.sessionId)}
-                        className="shrink-0 px-3 py-1 text-[10px] font-mono uppercase tracking-wider border border-red-500/40 text-red-400 rounded hover:bg-red-500/10 transition-all"
+                        className="min-h-11 shrink-0 rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
                       >
                         Discard
                       </button>
                     </div>
                   ))}
-                </div>
+                </section>
               )}
 
               {/* Start button */}
@@ -3036,41 +3040,20 @@ export default function App() {
         </section>
       </main>
 
-      {/* Footer Audio Player */}
-      {!isCandidateReviewView && <footer className="min-h-16 border-t border-[#1A1A1A] bg-[#0A0A0A]/95 backdrop-blur flex items-center px-3 md:px-6 gap-3 md:gap-6 shrink-0">
-        {status === "completed" && sessionId && (
-          manualReviewData?.review.final?.integrityVerified ||
-          legacyHistoryFinalSessionId === sessionId
-        ) ? (
+      {!isCandidateReviewView &&
+        status === "completed" &&
+        sessionId &&
+        legacyHistoryFinalSessionId === sessionId && (
+        <footer className="min-h-16 shrink-0 border-t border-white/8 bg-[var(--surface-base)] px-3 py-2 sm:px-6">
           <audio
             controls
             src={`/api/audio/${sessionId}`}
             className="w-full max-w-5xl h-10 mx-auto"
             style={{ filter: "invert(1) hue-rotate(180deg)", opacity: 0.8 }}
+            aria-label="Play legacy medley output"
           />
-        ) : status === "manual_review_required" && manualReviewData?.review.candidateCount ? (
-          <div role="status" className="mx-auto text-center text-[11px] font-mono text-amber-200">
-            {manualReviewData.review.candidateCount} preserved draft{manualReviewData.review.candidateCount === 1 ? "" : "s"} available in Candidate Review above.
-          </div>
-        ) : (
-          <>
-            <div className="flex items-center gap-4 text-[#AAA] pointer-events-none">
-              <div className="w-10 h-10 rounded-full border border-[#333] flex items-center justify-center">
-                <div className="w-0 h-0 border-t-[6px] border-t-transparent border-l-[10px] border-l-white border-b-[6px] border-b-transparent ml-1" />
-              </div>
-              <div>
-                <div className="text-[11px] font-bold uppercase">
-                  No Active Output
-                </div>
-                <div className="text-[10px] text-[#AAA] font-mono">
-                  --:-- / --:--
-                </div>
-              </div>
-            </div>
-            <div className="flex-1 h-1.5 bg-[#111] rounded-full opacity-20" />
-          </>
-        )}
-      </footer>}
+        </footer>
+      )}
     </div>
   );
 }

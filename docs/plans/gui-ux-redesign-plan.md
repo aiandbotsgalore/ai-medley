@@ -386,6 +386,9 @@ remain visible and cannot be finalized.
 
 ### Phase 6 — Responsive, accessibility, visual, and documentation closure
 
+**Status:** Complete — responsive, accessibility, isolated browser, integrity,
+restart, and protected-data gates passed 2026-07-27.
+
 **Files:** affected UI components, `src/index.css`,
 `src/utils/accessibility.test.ts`, `docs/current-operations.md`, this plan,
 `task_plan.md`, `findings.md`, and `progress.md`.
@@ -397,6 +400,22 @@ uppercase/monospace.
 
 **Acceptance:** no usability-impacting overflow; critical keyboard journeys and
 WCAG 2.2 AA checks pass; current operations documents the final contract.
+
+**Verification evidence:** the production build passed the required viewport
+matrix and 125%/150% zoom-equivalent layouts without usability-impacting
+overflow. Keyboard checks covered workspace and candidate tabs, track controls,
+the transactional Settings dialog, recovery navigation, and explicit final
+selection. Focus restoration, reduced motion, accessible names, live/status
+semantics, interaction targets, and active-control contrast passed. A real SSE
+stream was established in the isolated browser flow; bounded disconnect and
+reconnect behavior passed the mocked controller and presentation contracts.
+
+The isolated two-draft fixture preserved both candidates, finalized only the
+person-selected Draft 2, verified the final with FFmpeg/ffprobe and matching
+SHA-256 evidence, downloaded byte-identical audio, survived a production
+restart, and reconciled into History. No provider request was needed. Before
+and after fingerprints for the real library, work directory, and environment
+files were byte-for-byte identical.
 
 ## Verification gates
 

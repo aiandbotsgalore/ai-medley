@@ -830,3 +830,34 @@
   complete `npm test`, `npm run lint`, `npm run build`,
   `npm run test:production-start` on owned port 36088, and
   `git diff --check`. No live provider call ran.
+- Phase 6 complete: the shell now stacks at zoom-safe widths, History uses the
+  full workspace, idle output theater is removed, technical copy uses readable
+  semantic contrast, primary interaction targets are at least 44px, and
+  Production/Candidate Review restore focus without interrupting an active
+  control. The operator contract now documents the browser presentation truth.
+- The production browser matrix passed at 1280×720, 1366×768, 1440×900,
+  1920×1080, 2560×1440, and 125%/150% zoom-equivalent layouts with no
+  usability-impacting overflow. Workspace/candidate tabs, Settings trap and
+  cancellation, track controls, History recovery, focus indicators,
+  accessible names, status semantics, active-control contrast, and reduced
+  motion passed.
+- Isolated synthetic acceptance preserved and played two drafts, required the
+  user to choose Draft 2, verified/promoted it, matched manifest/final/download
+  hashes and byte lengths, decoded the 6.0-second final with ffprobe, restarted
+  production, restored the verified final, and reconciled it in History. The
+  clean production tab emitted no browser errors.
+- A real session SSE request was observed during an isolated production run.
+  The synthetic arrangement then failed local coverage validation before any
+  provider request; mocked SSE controller/presentation tests cover the bounded
+  reconnect state. No live provider request or original audio upload ran.
+- Protected library, workdir, and environment fingerprints were identical
+  before and after all browser work. The isolated server was stopped and its
+  temporary provider blocker was removed. Recursive deletion of the remaining
+  synthetic OS-temp fixture was rejected by tool policy before execution; no
+  repository or user artifact is involved.
+- Final Phase 6 release closure passed the focused accessibility contract,
+  complete `npm test`, `npm run lint`, `npm run build`,
+  `npm run test:production-start` on owned port 38735, and
+  `git diff --check`. The only output was the existing Node
+  `module.register()` deprecation and Vite bundle-size advisory; no gate
+  failed.

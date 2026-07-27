@@ -845,3 +845,43 @@ Sources:
 - The isolated blank-credential server was stopped. Browser-control bootstrap
   was blocked by a CommonJS/ESM boundary outside the repository; the user’s
   package file was not changed.
+
+## 2026-07-27 — GUI/UX redesign release closure
+
+- The responsive shell now keeps the Library beside the workspace only at the
+  `lg` breakpoint and stacks it below that point. Exact production-build checks
+  passed at 1280×720, 1366×768, 1440×900, 1920×1080, 2560×1440, and the
+  125%/150% zoom-equivalent widths without document or primary-workspace
+  horizontal overflow.
+- The last accessibility defects found in the release audit were low-contrast
+  technical labels, a short Advanced controls target, and 32px Library
+  reorder/remove targets. They now use semantic text tokens and 44px
+  interaction areas. Candidate Review and Production restore focus to their
+  primary heading only when focus would otherwise be lost.
+- Keyboard verification covered workspace tabs, candidate roving tabs,
+  Settings focus trap/Escape/opener restoration, track selection and actions,
+  History recovery, and human final choice. Reduced-motion emulation removed
+  effective transition/animation duration. Active controls passed the
+  contrast audit; the one dimmed credential-save result was a disabled,
+  inapplicable control.
+- The isolated two-draft browser fixture proved both immutable drafts remained
+  visible, Draft 2 was chosen by a person, the promoted final decoded for 6.0
+  seconds, and its manifest/final/download SHA-256 values and byte lengths
+  matched. Restart restored the same final and History reconciliation.
+- A production browser run established the real session SSE request and showed
+  truthful bounded production progress. The local design validator rejected
+  the synthetic long-track arrangement before any OpenRouter request.
+  Disconnect/reconnect state transitions remain covered by the isolated mocked
+  SSE controller and workflow-presentation contracts.
+- The documented browser helper initially inherited a user-level ESM package
+  boundary. A temporary `package.json` under the OS temp directory set only
+  that helper directory to CommonJS; it was removed immediately after
+  initialization. The user-level package file was never touched.
+- Real protected fingerprints were identical before and after verification:
+  library 21 files / 47,061,717 bytes, workdir 736 files / 1,473,081,626
+  bytes, and environment files 3 files / 741 bytes, with the same SHA-256
+  tree digests.
+- The isolated synthetic fixture directory remains under the OS temp directory
+  because the command policy rejected recursive deletion before execution.
+  It contains only generated test audio/state, is outside the repository and
+  protected data roots, and has no listening server.

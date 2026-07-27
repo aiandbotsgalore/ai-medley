@@ -179,6 +179,55 @@ the model version, and a plain-language influence summary. **Reset learned
 taste** appends a reset boundary for future arrangements; it never deletes or
 rewrites earlier feedback, sessions, drafts, or finals.
 
+## Browser experience and presentation truth
+
+The browser presents the runtime as a calm production workspace. It does not
+own a second workflow state machine. A pure presentation adapter translates
+the authoritative session status, Candidate Review projection, final
+integrity evidence, SSE connection state, and bounded client activity into the
+current heading, explanation, tone, and non-interactive **Session Tape**. The
+Session Tape is orientation only: it cannot advance the workflow or create an
+artifact.
+
+The primary workspaces follow these rules:
+
+- **Preparation** leads with selected source tracks, workflow, mix brief, and
+  exact readiness. **Create medley drafts** is enabled only while the local
+  engine is online, provider configuration is present, at least two tracks are
+  selected, and no upload or run is active. “Configured” never means a
+  provider request has succeeded, and “online” never means an MP3 exists.
+- **Settings** edits a local draft. Save changes commits that draft once;
+  Cancel, Escape, and backdrop dismissal discard it. The separate **Save on
+  this computer** credential action is intentionally immediate and
+  server-managed, so it is not rolled back by cancelling unrelated settings.
+  Automatic shows only its applicable OpenRouter and local-analysis controls;
+  Manual-only provider, cloud-analysis, and capability choices stay in Manual
+  Model mode.
+- **Production** shows one plain-language current task, elapsed time,
+  preserved-work evidence, the next safe outcome, and determinate progress
+  only when the runtime supplies a bounded value. Logs, provider attempts,
+  iterations, advisory measurements, and local design evidence remain
+  available in **Technical details and activity**; none can imply approval or
+  completion.
+- **History** combines stored history with read-only startup reconciliation
+  and reviewable-session projections. Sessions needing a decision appear
+  first and open Candidate Review directly. Download is offered only for an
+  available or verified output. A failed history deletion leaves the visible
+  record in place and reports the failure.
+- **Candidate Review** uses the server projection title, message, candidates,
+  integrity state, legal actions, and finalization evidence. Listening to a
+  tab is not a human choice. An AI recommendation is listening guidance only.
+  Optional taste reasons and transition evidence are disclosures; every draft
+  and its primary player remain visible.
+
+An idle screen does not invent an output player or technical audio facts.
+Creative/selected activity uses Copper, verified/safe evidence uses Tide, and
+failure or destructive warnings use Coral with text and icons so color is
+never the only status cue. At narrow desktop widths and zoom-equivalent
+layouts below the `lg` breakpoint, the Library and workspace stack instead of
+competing in fixed sidebars; the Session Tape scrolls horizontally without
+hiding stages.
+
 ## Candidate Review and completion truth
 
 Candidate Review is the user-facing destination whenever a rendered draft
@@ -261,11 +310,19 @@ Current declared envelopes include 25 tracks per project, 24 hours aggregate sou
 Core upload, configuration, history, reorder, progress, error, recovery, and
 Candidate Review workflows expose semantic controls, keyboard operation, focus
 management, live states, reduced-motion behavior, and minimum 44px interaction
-targets. Candidate cards have accessible draft names and their playback and
-finalization actions are native buttons. Phase 10 verification used mocked
-local APIs only and covered axe WCAG A/AA, Lighthouse, narrow/zoom-equivalent
-layouts, refresh, and two-tab isolation; the Candidate Review release gate also
-uses an isolated two-draft browser fixture.
+targets. Async Production and Candidate Review entry focuses the new primary
+heading only when focus would otherwise be lost; live regions announce
+progress, reconnect, and errors without stealing active focus. Settings traps
+focus and restores it to the opener, Candidate tabs use roving keyboard focus,
+and all playback and finalization actions are native controls with visible
+focus.
+
+The local release suite checks these source-level contracts and uses mocked
+local APIs for browser acceptance. Viewport verification covers 1280×720,
+1366×768, 1440×900, 1920×1080, and 2560×1440 plus 125% and 150%
+zoom-equivalent layouts. Historical Phase 10 verification also covered axe
+WCAG A/AA, Lighthouse, refresh, two-tab isolation, and an isolated two-draft
+Candidate Review fixture.
 
 ## API contract
 

@@ -70,7 +70,7 @@ function Waveform({
     const GAP = 1;
     const stride = BAR_W + GAP;
     const count = Math.floor(W / stride);
-    ctx.fillStyle = isPlaying ? "#00F0FF" : "#333333";
+    ctx.fillStyle = isPlaying ? "#e6a45a" : "#394143";
     for (let i = 0; i < count; i++) {
       const idx = Math.floor((i / count) * peaks.length);
       const barH = Math.max(2, peaks[idx] * H);
@@ -145,13 +145,15 @@ function TrackItem({
         : "border-white/8 bg-white/[0.025] hover:border-white/15"
     }`}>
       <div className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={onToggleSelected}
-          aria-label={`Use ${file.originalName} in this mix`}
-          className="h-4 w-4 shrink-0 accent-[var(--signal-creative)]"
-        />
+        <label className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white/[0.04]">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={onToggleSelected}
+            aria-label={`Use ${file.originalName} in this mix`}
+            className="!min-h-0 h-5 w-5 accent-[var(--signal-creative)]"
+          />
+        </label>
         <div aria-hidden="true" className="cursor-grab text-[#777] transition-colors">
           <GripVertical className="w-3.5 h-3.5" />
         </div>
@@ -195,7 +197,7 @@ function TrackItem({
               onClick={onMove.bind(null, -1)}
               disabled={position === 0}
               aria-label={`Move ${file.originalName} up`}
-              className="w-8 h-8 flex items-center justify-center rounded text-[#AAA] hover:text-[#00F0FF] disabled:opacity-30 transition-all"
+              className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--signal-creative)] disabled:opacity-30 transition-all"
             >
               <ArrowUp aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
@@ -204,7 +206,7 @@ function TrackItem({
               onClick={onMove.bind(null, 1)}
               disabled={position === total - 1}
               aria-label={`Move ${file.originalName} down`}
-              className="w-8 h-8 flex items-center justify-center rounded text-[#AAA] hover:text-[#00F0FF] disabled:opacity-30 transition-all"
+              className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--signal-creative)] disabled:opacity-30 transition-all"
             >
               <ArrowDown aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
@@ -212,7 +214,7 @@ function TrackItem({
               type="button"
               onClick={() => onRemove(file.id)}
               aria-label={`Remove ${file.originalName}`}
-              className="w-8 h-8 flex items-center justify-center rounded text-[#AAA] hover:text-red-400 transition-all"
+              className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--signal-danger)] transition-all"
             >
               <X aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
@@ -309,7 +311,7 @@ export default function LibrarySidebar({
   };
 
   return (
-    <aside className="flex max-h-[55vh] w-full shrink-0 flex-col border-b border-white/8 bg-[var(--surface-base)] md:max-h-none md:w-[360px] md:border-b-0 md:border-r">
+    <aside className="flex max-h-[55vh] w-full shrink-0 flex-col border-b border-white/8 bg-[var(--surface-base)] lg:max-h-none lg:w-[360px] lg:border-b-0 lg:border-r">
       <div className="p-4 flex-1 overflow-y-auto custom-scrollbar">
         <div className="flex items-center justify-between mb-4">
           <div>
@@ -367,13 +369,13 @@ export default function LibrarySidebar({
             </ol>
           </>
         ) : (
-          <div className="text-[11px] font-mono text-[#444] border border-dashed border-[#222] p-6 rounded-lg text-center">
-            <FileAudio className="w-6 h-6 mx-auto mb-2 text-[#333]" />
-            Awaiting source audio...
+          <div className="rounded-lg border border-dashed border-white/12 p-6 text-center text-xs text-[var(--text-muted)]">
+            <FileAudio className="w-6 h-6 mx-auto mb-2 text-[var(--text-muted)]" />
+            No tracks are loaded.
             <button
               type="button"
               onClick={onRecover}
-              className="mt-3 min-h-11 px-3 border border-[#00F0FF]/35 rounded text-[#8BEAF2] hover:text-white"
+              className="mt-3 min-h-11 px-3 border border-[var(--signal-creative)]/35 rounded-lg text-[var(--signal-creative)] hover:text-white"
             >
               Recover saved tracks
             </button>

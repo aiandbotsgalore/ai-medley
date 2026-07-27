@@ -19,7 +19,7 @@ function pct(value: number) {
 
 function scoreColor(value: number) {
   if (value >= 0.75) return "text-emerald-300";
-  if (value >= 0.5) return "text-[#00F0FF]";
+  if (value >= 0.5) return "text-[var(--signal-verified)]";
   if (value >= 0.3) return "text-amber-300";
   return "text-red-300";
 }
@@ -27,7 +27,7 @@ function scoreColor(value: number) {
 function ScorePill({ label, value }: { label: string; value: number }) {
   return (
     <span
-      className={`text-[9px] font-mono px-2 py-1 rounded border border-[#222] bg-[#0A0A0A] ${scoreColor(value)}`}
+      className={`text-[10px] font-mono px-2 py-1 rounded border border-white/10 bg-[var(--surface-base)] ${scoreColor(value)}`}
     >
       {label}: {pct(value)}
     </span>
@@ -41,7 +41,7 @@ const TopSection: React.FC<{ score: SectionScore }> = ({ score }) => {
         <div className="text-[10px] font-mono text-[#AAA] truncate">
           {score.sectionId}
         </div>
-        <span className="text-[9px] text-[#555]">
+        <span className="text-[10px] text-[var(--text-muted)]">
           conf {pct(score.confidence)}
         </span>
       </div>
@@ -54,7 +54,7 @@ const TopSection: React.FC<{ score: SectionScore }> = ({ score }) => {
       </div>
       {score.warnings.length > 0 && (
         <div
-          className="mt-2 text-[9px] text-amber-300/80 truncate"
+          className="mt-2 text-[10px] text-amber-300/80 truncate"
           title={score.warnings.join(", ")}
         >
           {score.warnings.slice(0, 2).join(", ")}
@@ -72,7 +72,7 @@ const TopTransition: React.FC<{ transition: TransitionScore }> = ({
       <div className="text-[10px] font-mono text-[#AAA]">
         {transition.fromTrackId} → {transition.toTrackId}
       </div>
-      <div className="mt-1 text-[9px] text-[#666]">
+      <div className="mt-1 text-[10px] text-[var(--text-muted)]">
         {transition.transitionType.replace(/_/g, " ")} •{" "}
         {transition.fromExitSec.toFixed(1)}s →{" "}
         {transition.toEntrySec.toFixed(1)}s
@@ -109,7 +109,7 @@ export default function MedleyMatchPanel({
   return (
     <section className={embedded
       ? "overflow-hidden rounded-xl border border-white/8 bg-[var(--surface-deep)]"
-      : "flex min-h-[420px] w-full shrink-0 flex-col border-t border-white/8 bg-[var(--surface-base)] md:min-h-0 md:w-96 md:border-l md:border-t-0"
+      : "flex min-h-[420px] w-full shrink-0 flex-col border-t border-white/8 bg-[var(--surface-base)] lg:min-h-0 lg:w-96 lg:border-l lg:border-t-0"
     }>
       <div className="p-5 border-b border-[#1A1A1A]">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -118,23 +118,23 @@ export default function MedleyMatchPanel({
         <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
           <div className="border border-[#222] bg-[#0A0A0A] rounded-md p-2">
             <div className="text-[#555]">Tracks</div>
-            <div className="text-[#00F0FF] text-lg">{design.tracks.length}</div>
+            <div className="text-[var(--signal-verified)] text-lg">{design.tracks.length}</div>
           </div>
           <div className="border border-[#222] bg-[#0A0A0A] rounded-md p-2">
             <div className="text-[#555]">Transitions</div>
-            <div className="text-[#00F0FF] text-lg">
+            <div className="text-[var(--signal-verified)] text-lg">
               {design.transitionMatrixSummary.length}
             </div>
           </div>
           <div className="border border-[#222] bg-[#0A0A0A] rounded-md p-2">
             <div className="text-[#555]">Advanced</div>
-            <div className="text-[#00F0FF] text-lg">
+            <div className="text-[var(--signal-verified)] text-lg">
               {advancedTracks.length}
             </div>
           </div>
           <div className="border border-[#222] bg-[#0A0A0A] rounded-md p-2">
             <div className="text-[#555]">Key Est.</div>
-            <div className="text-[#00F0FF] text-lg">
+            <div className="text-[var(--signal-verified)] text-lg">
               {design.tracks.filter((track) => track.keyEstimate).length}
             </div>
           </div>
@@ -161,7 +161,7 @@ export default function MedleyMatchPanel({
                   <div className="text-[10px] font-mono text-[#AAA] truncate">
                     {track.filename}
                   </div>
-                  <span className="text-[9px] text-[#555]">
+                  <span className="text-[10px] text-[var(--text-muted)]">
                     conf {pct(track.confidence)}
                   </span>
                 </div>
@@ -174,7 +174,7 @@ export default function MedleyMatchPanel({
                   <ScorePill label="Bright" value={track.brightnessProxy} />
                   <ScorePill label="Density" value={track.sonicDensityProxy} />
                 </div>
-                <div className="mt-2 text-[9px] text-[#666]">
+                <div className="mt-2 text-[10px] text-[var(--text-muted)]">
                   BPM {track.tempoEstimate ?? "unknown"} • Key{" "}
                   {track.keyEstimate ?? "unknown"} • Onsets{" "}
                   {track.onsetDensityPerMinute
@@ -226,18 +226,18 @@ export default function MedleyMatchPanel({
                     {strategy.title}
                   </div>
                   <span
-                    className={`text-[9px] font-mono ${scoreColor(strategy.score)}`}
+                    className={`text-[10px] font-mono ${scoreColor(strategy.score)}`}
                   >
                     {pct(strategy.score)}
                   </span>
                 </div>
-                <div className="mt-1 text-[9px] text-[#666]">
+                <div className="mt-1 text-[10px] text-[var(--text-muted)]">
                   {strategy.orderedTracks
                     .map((track) => track.trackId)
                     .join(" → ")}
                 </div>
                 {strategy.tradeoffs.length > 0 && (
-                  <div className="mt-2 text-[9px] text-[#888]">
+                  <div className="mt-2 text-[10px] text-[var(--text-secondary)]">
                     {strategy.tradeoffs[0]}
                   </div>
                 )}
@@ -251,7 +251,7 @@ export default function MedleyMatchPanel({
             <div className="text-[10px] uppercase tracking-widest text-amber-300 mb-2 font-semibold flex items-center gap-2">
               <AlertTriangle className="w-3.5 h-3.5" /> Warnings
             </div>
-            <ul className="space-y-1 text-[9px] text-amber-100/70">
+            <ul className="space-y-1 text-[10px] text-amber-100/70">
               {design.warnings.slice(0, 5).map((warning) => (
                 <li key={warning}>{warning.replace(/_/g, " ")}</li>
               ))}

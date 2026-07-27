@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Clock3, ShieldCheck, Square } from "lucide-react";
 import type { WorkflowPresentation } from "../utils/workflowPresentation";
 
@@ -29,6 +29,20 @@ export default function ProductionWorkspace({
   diagnostics,
 }: ProductionWorkspaceProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const activeElement = document.activeElement as HTMLElement | null;
+    if (
+      activeElement &&
+      activeElement !== document.body &&
+      activeElement.isConnected
+    ) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => titleRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     if (!runStartedAt) {
@@ -70,6 +84,7 @@ export default function ProductionWorkspace({
                 Producing your medley
               </p>
               <h2
+                ref={titleRef}
                 id="production-title"
                 tabIndex={-1}
                 className="mt-3 text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)] sm:text-4xl"

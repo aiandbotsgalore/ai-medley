@@ -59,6 +59,8 @@ assert.ok(history.includes("payload.success !== true"));
 assert.ok(history.includes("canDownload"));
 assert.ok(candidateReview.includes("{projection.title}"));
 assert.ok(candidateReview.includes("{projection.message}"));
+assert.ok(candidateReview.includes("titleRef.current?.focus()"));
+assert.ok(candidateReview.includes('tabIndex={-1}'));
 assert.ok(candidateReview.includes("listening guidance only"));
 assert.ok(candidateReview.includes("Listening to Draft"));
 assert.ok(candidateReview.includes("Tell the app about your taste (optional)"));
@@ -71,6 +73,7 @@ assert.ok(workflowStageRail.includes('aria-current={isCurrent ? "step"'));
 assert.ok(workflowStageRail.includes('aria-label="Medley session progress"'));
 assert.ok(workflowStageRail.includes('role="status"'));
 assert.ok(production.includes('aria-labelledby="production-title"'));
+assert.ok(production.includes("titleRef.current?.focus()"));
 assert.ok(production.includes('role="progressbar"'));
 assert.ok(production.includes("Preserved work"));
 assert.ok(production.includes("What happens next"));
@@ -89,8 +92,11 @@ assert.ok(app.includes("Fresh session ready"));
 assert.ok(app.includes("Prepare your session"));
 assert.ok(app.includes("Create medley drafts"));
 assert.ok(app.includes("<WorkflowStageRail"));
+assert.ok(app.includes('activeTab === "workshop"'));
+assert.ok(app.includes("Browsing saved sessions"));
 assert.ok(!app.includes("dangerouslySetInnerHTML"));
 assert.ok(!app.includes("44.1kHz"));
+assert.ok(!app.includes("No Active Output"));
 assert.ok(!app.includes("fonts.googleapis.com"));
 assert.ok(config.includes('element.setAttribute("inert", "")'));
 assert.ok(config.includes("Changes are applied only when you choose Save changes."));
@@ -100,6 +106,22 @@ assert.ok(config.includes("Save changes"));
 assert.ok(!config.includes('id="automatic-openrouter-api-key"'));
 assert.ok(library.includes("Credential configured"));
 assert.ok(library.includes("Local engine"));
+assert.ok(library.includes('className="grid h-11 w-11'));
+assert.ok(library.includes('className="w-11 h-11'));
+assert.ok(!library.includes('className="w-8 h-8'));
 assert.ok(css.includes("min-height: 44px"));
+for (const [name, source] of [
+  ["App", app],
+  ["Configuration", config],
+  ["Library", library],
+  ["Candidate Review", candidateReview],
+  ["History", history],
+  ["Production", production],
+] as const) {
+  assert.ok(
+    !source.includes("text-[9px]"),
+    `${name} must not use unreadable 9px interface text`,
+  );
+}
 
 console.log("accessibility tests passed");
