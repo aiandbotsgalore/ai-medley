@@ -22,6 +22,9 @@ const library = read("src/components/LibrarySidebar.tsx");
 const history = read("src/components/HistoryBrowser.tsx");
 const header = read("src/components/Header.tsx");
 const workflowStageRail = read("src/components/WorkflowStageRail.tsx");
+const production = read("src/components/ProductionWorkspace.tsx");
+const diagnostics = read("src/components/DiagnosticsDrawer.tsx");
+const logPanel = read("src/components/LogPanel.tsx");
 const css = read("src/index.css");
 
 for (const contract of [
@@ -56,6 +59,15 @@ assert.ok(header.includes("allowModelSwitch"));
 assert.ok(workflowStageRail.includes('aria-current={isCurrent ? "step"'));
 assert.ok(workflowStageRail.includes('aria-label="Medley session progress"'));
 assert.ok(workflowStageRail.includes('role="status"'));
+assert.ok(production.includes('aria-labelledby="production-title"'));
+assert.ok(production.includes('role="progressbar"'));
+assert.ok(production.includes("Preserved work"));
+assert.ok(production.includes("What happens next"));
+assert.ok(diagnostics.includes("<details"));
+assert.ok(diagnostics.includes("Technical details and activity"));
+assert.ok(logPanel.includes('role="log"'));
+assert.ok(!logPanel.includes("detectPhaseIndex"));
+assert.ok(!logPanel.includes("Target Achieved"));
 assert.ok(css.includes(":focus-visible"));
 assert.ok(css.includes("prefers-reduced-motion: reduce"));
 assert.ok(css.includes("--signal-creative"));

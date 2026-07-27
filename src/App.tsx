@@ -7,8 +7,6 @@ import {
   shouldResetManualToolFailure,
   shouldSendManualToolResponses,
 } from "./utils/manualRunState";
-import MetricsSidebar from "./components/MetricsSidebar";
-import LogPanel from "./components/LogPanel";
 import CandidateReviewPanel from "./components/CandidateReviewPanel";
 import type { CandidateReviewProjection } from "./server/candidateReviewProjection";
 import ConfigPanel, {
@@ -48,7 +46,8 @@ import {
   createProviderSession,
 } from "./engine/providers";
 import HistoryBrowser, { type HistoryEntry } from "./components/HistoryBrowser";
-import MedleyMatchPanel from "./components/MedleyMatchPanel";
+import ProductionWorkspace from "./components/ProductionWorkspace";
+import DiagnosticsDrawer from "./components/DiagnosticsDrawer";
 import type { MedleyDesignPayload } from "./engine/medleyIntelligence";
 import {
   runAutomaticSpecialistWorkflow,
@@ -2592,6 +2591,27 @@ export default function App() {
     activeTab === "workshop" &&
     (status === "manual_review_required" || status === "completed") &&
     Boolean(manualReviewData?.review);
+  const renderDiagnostics = (defaultOpen = false) => (
+    <DiagnosticsDrawer
+      status={status}
+      logs={logs}
+      currentPhase={
+        metricsManager.metrics?.phase ?? sessionManager.currentPhase ?? null
+      }
+      iteration={metricsManager.iteration}
+      activeModel={
+        config.modelMode === "automatic"
+          ? specialistModel
+          : modelFallback.activeModel
+      }
+      activeRole={config.modelMode === "automatic" ? specialistRole : null}
+      metrics={metricsManager.metrics}
+      summary={summary}
+      design={sessionManager.design}
+      executionContext={metricsManager.executionContext}
+      defaultOpen={defaultOpen}
+    />
+  );
 
   return (
     <div className="min-h-[100dvh] bg-[var(--surface-deep)] text-[var(--text-primary)] selection:bg-[var(--signal-creative)]/25 md:h-[100dvh] overflow-y-auto overflow-x-hidden md:overflow-hidden flex flex-col">
@@ -2715,112 +2735,6 @@ export default function App() {
                 <div className="text-[10px] text-[#699499] mt-0.5">
                   Previous run state cleared. Your library and history are still available.
                 </div>
-              </div>
-            </div>
-          )}
-
-          {/* Persistent Activity Status Bar */}
-          {status === "running" && (
-            <div role="status" aria-live="polite" className="shrink-0 border-b border-[#1A1A1A] bg-[#0A0A0A] px-3 md:px-5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 text-[11px] font-mono animate-fade-in">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="uppercase tracking-[1.5px] text-[#00F0FF] font-bold shrink-0">
-                  CURRENT PHASE
-                </span>
-                <span className="text-white font-medium truncate">
-                  {metricsManager.preAnalysisProgress
-                    ? `ANALYZE — Pre-analyzing Library (${metricsManager.preAnalysisProgress.current}/${metricsManager.preAnalysisProgress.total})`
-                    : metricsManager.metrics?.phase ||
-                      sessionManager.currentPhase ||
-                      (metricsManager.iteration
-                        ? "BUILD — Constructing Medley"
-                        : "Initializing...")}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 md:gap-3">
-                {/* Pre-analysis progress bar */}
-                {metricsManager.preAnalysisProgress && (
-                  <div className="flex items-center gap-3 ml-4 min-w-[220px]">
-                    <div
-                      role="progressbar"
-                      aria-label="Pre-analysis progress"
-                      aria-valuemin={0}
-                      aria-valuemax={metricsManager.preAnalysisProgress.total}
-                      aria-valuenow={metricsManager.preAnalysisProgress.current}
-                      className="flex-1 h-1.5 bg-[#1A1A1A] rounded-full overflow-hidden"
-                    >
-                      <div
-                        className="h-full bg-gradient-to-r from-[#00F0FF] to-[#0080FF] transition-all duration-200"
-                        style={{
-                          width: `${(metricsManager.preAnalysisProgress.current / metricsManager.preAnalysisProgress.total) * 100}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="text-[#888] tabular-nums w-12 text-right">
-                      {Math.round(
-                        (metricsManager.preAnalysisProgress.current /
-                          metricsManager.preAnalysisProgress.total) *
-                          100,
-                      )}
-                      %
-                    </div>
-                  </div>
-                )}
-
-                {/* Render progress bar */}
-                {metricsManager.renderProgress &&
-                  metricsManager.renderProgress.percent < 100 && (
-                    <div className="flex items-center gap-3 ml-4 min-w-[260px]">
-                      <span className="text-[var(--signal-creative)] text-[10px] font-semibold">
-                        Rendering audio
-                      </span>
-                      <div
-                        role="progressbar"
-                        aria-label="Audio render progress"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={metricsManager.renderProgress.percent}
-                        className="flex-1 h-1.5 bg-[#1A1A1A] rounded-full overflow-hidden relative"
-                      >
-                        <div
-                          className="h-full bg-[var(--signal-creative)] transition-all duration-200"
-                          style={{
-                            width: `${metricsManager.renderProgress.percent}%`,
-                          }}
-                        />
-                      </div>
-                      <div className="text-white tabular-nums font-bold w-10 text-right">
-                        {metricsManager.renderProgress.percent}%
-                      </div>
-                      {metricsManager.renderProgress
-                        .remainingSecondsEstimate !== undefined &&
-                        metricsManager.renderProgress
-                          .remainingSecondsEstimate !== null && (
-                          <span className="text-[#666] text-[9px] shrink-0">
-                            ~
-                            {
-                              metricsManager.renderProgress
-                                .remainingSecondsEstimate
-                            }
-                            s left
-                          </span>
-                        )}
-                    </div>
-                  )}
-
-                {/* Main loop iteration */}
-                {metricsManager.iteration &&
-                  !metricsManager.preAnalysisProgress &&
-                  !metricsManager.renderProgress && (
-                    <div className="text-[#666] shrink-0">
-                      Iteration{" "}
-                      <span className="text-white font-medium">
-                        {metricsManager.iteration.current}
-                      </span>{" "}
-                      / {metricsManager.iteration.max}
-                    </div>
-                  )}
-
               </div>
             </div>
           )}
@@ -2978,6 +2892,9 @@ export default function App() {
                     <button type="button" onClick={() => setShowConfig(true)} className="min-h-11 rounded border border-white/20 px-4 text-[10px] font-bold uppercase text-white">Change model</button>
                     <button type="button" onClick={handleNewSession} className="min-h-11 rounded border border-white/20 px-4 text-[10px] font-bold uppercase text-[#BBB]">Cancel</button>
                   </div>
+                  <div className="mt-4 text-[var(--text-primary)]">
+                    {renderDiagnostics(false)}
+                  </div>
                 </div>
               )}
 
@@ -3052,6 +2969,15 @@ export default function App() {
               )}
               </div>
             </div>
+          ) : status === "running" ? (
+            <ProductionWorkspace
+              presentation={workflowPresentation}
+              preAnalysisProgress={metricsManager.preAnalysisProgress}
+              renderProgress={metricsManager.renderProgress}
+              runStartedAt={runStartedAt}
+              onCancel={handleCancel}
+              diagnostics={renderDiagnostics(false)}
+            />
           ) : (status === "manual_review_required" || status === "completed") && manualReviewData?.review ? (
             <CandidateReviewPanel
               projection={manualReviewData.review}
@@ -3071,32 +2997,14 @@ export default function App() {
               }
             />
           ) : (
-            <LogPanel
-              status={status}
-              logs={logs}
-              iteration={metricsManager.iteration}
-              runStartedAt={runStartedAt}
-              currentPhase={sessionManager.currentPhase}
-            />
+            <div className="custom-scrollbar flex-1 overflow-y-auto p-4 sm:p-8">
+              <div className="mx-auto max-w-4xl">
+                {renderDiagnostics(true)}
+              </div>
+            </div>
           )}
           </div>
         </section>
-
-        {!isCandidateReviewView && (
-          sessionManager.design &&
-          activeTab === "workshop" &&
-          status !== "completed" &&
-          status !== "running" ? (
-            <MedleyMatchPanel design={sessionManager.design} />
-          ) : (
-            <MetricsSidebar
-              metrics={metricsManager.metrics}
-              summary={summary}
-              status={status}
-              sessionId={sessionId}
-            />
-          )
-        )}
       </main>
 
       {/* Footer Audio Player */}

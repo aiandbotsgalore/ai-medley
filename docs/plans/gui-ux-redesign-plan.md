@@ -341,6 +341,8 @@ operable.
 
 ### Phase 3 — Production status and diagnostics
 
+**Status:** Complete — full offline gate passed 2026-07-27.
+
 **Files:** add `src/components/ProductionWorkspace.tsx` and
 `src/components/DiagnosticsDrawer.tsx`; modify `LogPanel`, `MetricsSidebar`,
 `MedleyMatchPanel`, `App.tsx`, and focused tests.

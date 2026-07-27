@@ -92,8 +92,10 @@ const TopTransition: React.FC<{ transition: TransitionScore }> = ({
 
 export default function MedleyMatchPanel({
   design,
+  embedded = false,
 }: {
   design: MedleyDesignPayload;
+  embedded?: boolean;
 }) {
   const topSections = [...design.sectionScores]
     .sort((a, b) => b.scores.hookStrength - a.scores.hookStrength)
@@ -105,10 +107,13 @@ export default function MedleyMatchPanel({
   );
 
   return (
-    <aside className="w-full md:w-96 min-h-[420px] md:min-h-0 border-t md:border-t-0 md:border-l border-[#1A1A1A] bg-[#090909] flex flex-col shrink-0">
+    <section className={embedded
+      ? "overflow-hidden rounded-xl border border-white/8 bg-[var(--surface-deep)]"
+      : "flex min-h-[420px] w-full shrink-0 flex-col border-t border-white/8 bg-[var(--surface-base)] md:min-h-0 md:w-96 md:border-l md:border-t-0"
+    }>
       <div className="p-5 border-b border-[#1A1A1A]">
-        <div className="text-[10px] uppercase tracking-widest text-[#555] mb-3 font-semibold flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5" /> Medley Match
+        <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+          <Layers className="w-3.5 h-3.5" /> Local planning evidence
         </div>
         <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
           <div className="border border-[#222] bg-[#0A0A0A] rounded-md p-2">
@@ -254,6 +259,6 @@ export default function MedleyMatchPanel({
           </section>
         )}
       </div>
-    </aside>
+    </section>
   );
 }

@@ -799,3 +799,12 @@
 - Phase 2 verification passed the complete `npm test`, `npm run lint`,
   `npm run build`, `npm run test:production-start` on owned port 32344, and
   `git diff --check`. No live provider call ran.
+- Phase 3 complete: the running workspace now leads with one plain-language
+  task, determinate progress only when supported, preserved work, next step,
+  elapsed time, and one Stop safely action. Raw logs, model/iteration evidence,
+  advisory metrics, execution context, and local planning evidence are grouped
+  in one accessible diagnostics disclosure. Log-string phase inference and the
+  client-owned “Target Achieved” label were removed.
+- Phase 3 verification passed the complete `npm test`, `npm run lint`,
+  `npm run build`, `npm run test:production-start` on owned port 40866, and
+  `git diff --check`. No live provider call ran.
