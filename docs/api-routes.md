@@ -43,6 +43,9 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `GET /api/storage/inventory`
 - `GET /api/waveform/:id`
 - `POST /api/apply-transition`
+  - Measures the exact two source windows, turns down only the louder side,
+    renders with the current non-collapsing blend policy, and rejects audible
+    gaps, severe center-energy loss, or a major level jump before registration.
 - `POST /api/audio-analysis/local`
 - `POST /api/checkpoint`
 - `POST /api/exec`

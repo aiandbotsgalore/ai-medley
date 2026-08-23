@@ -271,6 +271,18 @@ const resolvedTransition = {
   executionVersion: 1,
 };
 const previewPlanHash = computeCandidatePlanHash([resolvedTransition])!;
+assert.notEqual(
+  previewPlanHash,
+  computeCandidatePlanHash([
+    {
+      ...resolvedTransition,
+      renderPolicyVersion: 2,
+      fromGainDb: -3.5,
+      toGainDb: 0,
+    },
+  ]),
+  "A newly level-matched render must not be mistaken for an older render of the same timestamps",
+);
 const candidateWithPreview: RenderCandidate = {
   candidateId: "candidate-001",
   candidateVersion: 1,

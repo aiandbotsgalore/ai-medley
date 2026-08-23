@@ -106,7 +106,17 @@ The remaining constrained provider decisions use the fixed roster:
 
 The whole-mix approval has no silent model fallback. Provider text requests are rejected before network access above 100 KiB or 24,000 estimated input tokens, with a 16,000-token regression target. OpenRouter text responses are explicitly limited to 8,192 tokens in both the client request and server proxy so the provider never reserves a model's much larger theoretical output window for a compact arrangement artifact. One bounded transport retry handles HTTP 429 or 503 and may honor at most 60 seconds of `Retry-After`.
 
-After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Each new Automatic preview is fully decoded and registered with its transition identity, plan hash, actual timing, byte size, SHA-256, duration, correction-policy version, and bounded local seam metrics. Only those verified clips and facts can enter targeted review. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
+Before a new transition preview is accepted, the server measures the exact
+outgoing and incoming audio windows. It attenuates only the louder side, never
+boosts a quiet source, and uses non-collapsing fade curves. The same measured
+gains are held during the full-render crossfade and eased back to the original
+level outside the handoff. An audible gap, severe center-energy collapse, or
+greater-than-six-decibel side-to-side jump is a blocking failure rather than
+an advisory warning. A resumed execution made under an older blending policy
+must rerun its preview before it can produce a new draft; already registered
+drafts remain immutable and reviewable.
+
+After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Each new Automatic preview is fully decoded and registered with its transition identity, plan hash, actual timing, byte size, SHA-256, duration, render-policy version, measured attenuation, correction-policy version, and bounded local seam metrics. Only those verified clips and facts can enter targeted review. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
 
 Automatic v4 renders an initial candidate and requests one distinct,
 constrained arrangement option for side-by-side human comparison after it

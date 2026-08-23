@@ -10,6 +10,7 @@ import {
   type TransitionPreviewQuality,
   type TransitionExecutionRequest,
 } from "../types/specialistWorkflow";
+import { TRANSITION_RENDER_POLICY_VERSION } from "./transitionLoudness";
 
 export type ServerTransitionPreviewEvidence = {
   sizeBytes: number;
@@ -28,6 +29,9 @@ export type ServerTransitionExecutionRecord = {
   // Optional for restart compatibility with transition executions completed
   // before registered preview evidence was introduced.
   previewEvidence?: ServerTransitionPreviewEvidence | null;
+  renderPolicyVersion?: number;
+  fromGainDb?: number;
+  toGainDb?: number;
   error: string | null;
 };
 
@@ -100,8 +104,9 @@ export function sanitizeResolvedTransitionsForManifest(
 /**
  * A resumed automatic workflow may have a newer execution attempt even though
  * its already-rendered candidate represents the same approved transition plan.
- * This intentionally compares only audio-affecting transition facts; preview
- * file paths and execution-version numbers are not part of the candidate audio.
+ * Preview file paths and execution-version numbers are not part of candidate
+ * audio, but the current render policy and its measured gains are required so
+ * an older, worse blend cannot be recovered as though it were current.
  */
 export function isRecoveredCandidateCompatibleWithExecution(
   candidate: RenderCandidate,
@@ -115,6 +120,9 @@ export function isRecoveredCandidateCompatibleWithExecution(
     const attempt = attempted[index];
     return (
       attempt.success &&
+      transition.renderPolicyVersion === TRANSITION_RENDER_POLICY_VERSION &&
+      Number.isFinite(transition.fromGainDb) &&
+      Number.isFinite(transition.toGainDb) &&
       transition.transitionId === attempt.transitionId &&
       transition.fromTrackId === attempt.fromTrackId &&
       transition.fromSectionId === attempt.fromSectionId &&
@@ -236,6 +244,15 @@ export function resolveAutomaticRenderTransitions(input: {
       durationUsed: parsedRequest.data.duration,
       outputPath: record.previewPath,
       executionVersion: input.executionVersion,
+      ...(Number.isFinite(record.renderPolicyVersion)
+        ? { renderPolicyVersion: record.renderPolicyVersion }
+        : {}),
+      ...(Number.isFinite(record.fromGainDb)
+        ? { fromGainDb: record.fromGainDb }
+        : {}),
+      ...(Number.isFinite(record.toGainDb)
+        ? { toGainDb: record.toGainDb }
+        : {}),
     });
   }
 

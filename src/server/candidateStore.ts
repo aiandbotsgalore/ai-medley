@@ -391,6 +391,9 @@ export function computeCandidatePlanHash(
       durationUsed: transition.durationUsed,
       style: transition.style,
       beatAlign: transition.beatAlign,
+      renderPolicyVersion: transition.renderPolicyVersion ?? null,
+      fromGainDb: transition.fromGainDb ?? null,
+      toGainDb: transition.toGainDb ?? null,
     })),
   );
 }

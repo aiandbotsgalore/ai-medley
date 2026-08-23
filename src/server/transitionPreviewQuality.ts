@@ -255,13 +255,19 @@ export function analyzeTransitionPreviewSamples(input: {
     hardFailures.push("The transition is almost entirely silent.");
   } else {
     if (silenceRatio > 0.35 || longestSilenceSec > 0.75) {
-      warnings.push("The rendered transition may contain an audible gap.");
+      hardFailures.push("The rendered transition contains an audible gap.");
     }
     if (seamEnergyDip > 0.65) {
-      warnings.push("Energy drops sharply near the middle of the transition.");
+      hardFailures.push(
+        "Energy drops sharply near the middle of the transition.",
+      );
     }
   }
-  if (loudnessJumpDb !== null && loudnessJumpDb > 8) {
+  if (loudnessJumpDb !== null && loudnessJumpDb > 6) {
+    hardFailures.push(
+      "The two sides of the transition differ too much in loudness.",
+    );
+  } else if (loudnessJumpDb !== null && loudnessJumpDb > 3) {
     warnings.push("The two sides of the transition differ noticeably in loudness.");
   }
   if (spectralShock > 0.7) {

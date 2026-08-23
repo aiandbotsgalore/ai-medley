@@ -96,6 +96,9 @@ const resolved = resolveAutomaticRenderTransitions({
       actualFromExitSec: 79,
       actualToEntrySec: 12,
       previewPath: "workdir/session-1/transition.mp3",
+      renderPolicyVersion: 2,
+      fromGainDb: -3.5,
+      toGainDb: 0,
       error: null,
     },
   },
@@ -108,6 +111,9 @@ assert.equal(
   resolved.transitions[0].outputPath,
   "workdir/session-1/transition.mp3",
 );
+assert.equal(resolved.transitions[0].renderPolicyVersion, 2);
+assert.equal(resolved.transitions[0].fromGainDb, -3.5);
+assert.equal(resolved.transitions[0].toGainDb, 0);
 const renderTimeTransition = {
   ...resolved.transitions[0],
   _resolvedFromExitSec: 79,
@@ -163,6 +169,54 @@ assert.equal(
     },
   ),
   true,
+);
+assert.equal(
+  isRecoveredCandidateCompatibleWithExecution(
+    {
+      candidateId: "candidate-old-policy",
+      candidateVersion: 1,
+      parentCandidateId: null,
+      arrangementVersion: 1,
+      executionVersion: 1,
+      resolvedTransitions: resolved.transitions.map(
+        ({ renderPolicyVersion: _policy, fromGainDb: _from, toGainDb: _to, ...transition }) =>
+          transition,
+      ),
+      outputPath: "workdir/session-1/candidate-old-policy.mp3",
+      debugPaths: [],
+      previewPaths: [],
+      sizeBytes: 1,
+      sha256: "b".repeat(64),
+      durationSec: 1,
+      technicallyValid: true,
+      metrics: {},
+      reviewStatus: "pending",
+      warnings: [],
+      createdAt: new Date().toISOString(),
+    },
+    {
+      schemaVersion: 1,
+      executionVersion: 2,
+      arrangementVersion: 1,
+      attemptedTransitions: [
+        {
+          ...plan.transitions[0],
+          duration: 4,
+          style: "beat_aligned",
+          success: true,
+          actualFromExitSec: 79,
+          actualToEntrySec: 12,
+          previewPath: "workdir/session-1/new-preview.mp3",
+          error: null,
+        },
+      ],
+      technicalWarnings: [],
+      unresolvedFailures: [],
+      completedAt: new Date().toISOString(),
+    },
+  ),
+  false,
+  "A candidate made before level matching must never be recovered as a current render",
 );
 
 const forged = resolveAutomaticRenderTransitions({

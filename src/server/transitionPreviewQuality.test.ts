@@ -61,13 +61,18 @@ const concerning = analyzeTransitionPreviewSamples({
   vocalEvidence: { risk: 0.8, confidence: 0.7 },
   measuredAt: "2026-07-26T00:00:00.000Z",
 });
-assert.equal(concerning.technicallyValid, true);
+assert.equal(concerning.technicallyValid, false);
 assert.ok(concerning.longestSilenceSec > 0.9);
 assert.ok((concerning.loudnessJumpDb ?? 0) > 8);
 assert.ok(concerning.spectralShock > 0.5);
 assert.equal(concerning.vocalCollisionRisk, 0.8);
 assert.equal(concerning.plannedTimingDeltaSec, 0.6);
-assert.ok(concerning.warnings.some((warning) => /audible gap/i.test(warning)));
+assert.ok(
+  concerning.hardFailures.some((failure) => /audible gap/i.test(failure)),
+);
+assert.ok(
+  concerning.hardFailures.some((failure) => /loudness/i.test(failure)),
+);
 assert.ok(concerning.warnings.some((warning) => /vocal passages/i.test(warning)));
 assert.ok(concerning.warnings.some((warning) => /planned timing/i.test(warning)));
 

@@ -12,6 +12,7 @@ import {
   isMaterialComparisonPlan,
   normalizeRenderFailureFeedback,
   runAutomaticSpecialistWorkflow,
+  scoreTransitionStyleFit,
   selectRegisteredResumeCandidate,
   type AutomaticWorkflowCheckpoint,
 } from "./specialistOrchestrator";
@@ -25,6 +26,17 @@ import {
 } from "../types/specialistWorkflow";
 
 const sessionId = "checkpoint-stop";
+
+assert.ok(
+  scoreTransitionStyleFit("smooth-transitions", "smooth_blend") >
+    scoreTransitionStyleFit("smooth-transitions", "hard_cut"),
+  "Smooth mode must strongly prefer a real blend over a harsh cut",
+);
+assert.ok(
+  scoreTransitionStyleFit("dj-set", "hard_cut") >
+    scoreTransitionStyleFit("smooth-transitions", "hard_cut"),
+  "A deliberate DJ set may use a clean cut more freely than smooth mode",
+);
 const projectBrief: ProjectBrief = {
   schemaVersion: 1,
   projectId: sessionId,

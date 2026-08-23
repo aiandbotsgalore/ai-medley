@@ -44,6 +44,15 @@ export function hydrateAutomaticTransitionReplay(input: {
     actualToEntrySec: input.result.actualToEntrySec,
     previewPath: input.result.outputPath,
     previewEvidence: input.result.previewEvidence ?? null,
+    ...(Number.isFinite(input.result.renderPolicyVersion)
+      ? { renderPolicyVersion: input.result.renderPolicyVersion }
+      : {}),
+    ...(Number.isFinite(input.result.fromGainDb)
+      ? { fromGainDb: input.result.fromGainDb }
+      : {}),
+    ...(Number.isFinite(input.result.toGainDb)
+      ? { toGainDb: input.result.toGainDb }
+      : {}),
     error: null,
   };
   if (!Array.isArray(input.session.registeredFiles)) {

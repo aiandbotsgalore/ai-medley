@@ -222,6 +222,13 @@ import {
   analyzeTransitionPreviewFile,
   type TransitionPreviewVocalEvidence,
 } from "./src/server/transitionPreviewQuality";
+import {
+  TRANSITION_RENDER_POLICY_VERSION,
+  buildConstantLevelFilter,
+  buildSegmentLevelEnvelope,
+  computeAttenuationOnlyLevelMatch,
+  parseAudioWindowLevel,
+} from "./src/server/transitionLoudness";
 import type {
   ServerTransitionExecutionRecords,
 } from "./src/server/transitionResolution";
@@ -384,6 +391,15 @@ async function buildRegisteredTransitionPreviews(input: {
     if (!fs.existsSync(previewPath)) {
       throw new Error(`${transition.transitionId}: The transition preview file is missing`);
     }
+    if (
+      transition.renderPolicyVersion !== TRANSITION_RENDER_POLICY_VERSION ||
+      !Number.isFinite(transition.fromGainDb) ||
+      !Number.isFinite(transition.toGainDb)
+    ) {
+      throw new Error(
+        `${transition.transitionId}: The transition preview uses an older blending policy. Retry the transition so its sound matches the final render.`,
+      );
+    }
     const stat = fs.lstatSync(previewPath);
     if (!stat.isFile() || stat.isSymbolicLink()) {
       throw new Error(`${transition.transitionId}: The transition preview is not a regular file`);
@@ -428,7 +444,7 @@ async function buildRegisteredTransitionPreviews(input: {
         });
     if (!quality.technicallyValid) {
       throw new Error(
-        `${transition.transitionId}: Transition preview failed technical validation: ${quality.hardFailures.join(" ")}`,
+        `${transition.transitionId}: Transition preview failed musical quality validation: ${quality.hardFailures.join(" ")}`,
       );
     }
     const verifiedAt = priorEvidence?.verifiedAt ?? new Date().toISOString();
@@ -448,6 +464,9 @@ async function buildRegisteredTransitionPreviews(input: {
         actualFromExitSec: transition.actualFromExitSec,
         actualToEntrySec: transition.actualToEntrySec,
         durationUsed: transition.durationUsed,
+        renderPolicyVersion: transition.renderPolicyVersion,
+        fromGainDb: transition.fromGainDb,
+        toGainDb: transition.toGainDb,
         correctionPolicyVersion: CORRECTION_POLICY_VERSION,
         correctionPreset:
           input.correctionPresets.get(transition.transitionId) ?? null,
@@ -678,6 +697,40 @@ function execFfmpeg(
     options?.signal?.addEventListener("abort", onAbort, { once: true });
     options?.onSpawned?.(proc);
   });
+}
+
+async function measureAudioWindowLevel(input: {
+  filePath: string;
+  startSec: number;
+  durationSec: number;
+}) {
+  if (
+    !Number.isFinite(input.startSec) ||
+    input.startSec < 0 ||
+    !Number.isFinite(input.durationSec) ||
+    input.durationSec <= 0
+  ) {
+    throw new Error("Cannot measure an invalid transition audio window");
+  }
+  const output = await execFfmpeg(
+    [
+      "-hide_banner",
+      "-i",
+      input.filePath,
+      "-af",
+      `atrim=start=${input.startSec}:duration=${input.durationSec},asetpts=PTS-STARTPTS,volumedetect`,
+      "-f",
+      "null",
+      "-",
+    ],
+    120_000,
+    { rejectOnError: true },
+  );
+  const level = parseAudioWindowLevel(output);
+  if (!level) {
+    throw new Error("FFmpeg could not measure the transition window loudness");
+  }
+  return level;
 }
 
 /**
@@ -4057,6 +4110,22 @@ app.post("/api/apply-transition", async (req, res) => {
 
     const actualFromExit = fromStart + transitionDuration;
     const actualToEntry = toStart;
+    const [fromWindowLevel, toWindowLevel] = await Promise.all([
+      measureAudioWindowLevel({
+        filePath: fromPath,
+        startSec: fromStart,
+        durationSec: transitionDuration,
+      }),
+      measureAudioWindowLevel({
+        filePath: toPath,
+        startSec: toStart,
+        durationSec: transitionDuration,
+      }),
+    ]);
+    const levelMatch = computeAttenuationOnlyLevelMatch({
+      fromMeanDb: fromWindowLevel.meanDb,
+      toMeanDb: toWindowLevel.meanDb,
+    });
 
     // === SEPARATED: Enrichment (for finalize_medley pure-clean path) happens independently of preview render ===
     // This decouples the "preview concern" (temporary audition file) from the enrichment needed by the final renderer.
@@ -4071,6 +4140,11 @@ app.post("/api/apply-transition", async (req, res) => {
         durationUsed: transitionDuration,
         beatSnapApplied: useBeatAlign && beatSnapNotes.length > 0,
         style,
+        renderPolicyVersion: TRANSITION_RENDER_POLICY_VERSION,
+        fromGainDb: levelMatch.fromGainDb,
+        toGainDb: levelMatch.toGainDb,
+        measuredFromMeanDb: fromWindowLevel.meanDb,
+        measuredToMeanDb: toWindowLevel.meanDb,
       };
       // Legacy manual sessions still expect execution details on the loose plan.
       if (
@@ -4105,8 +4179,8 @@ app.post("/api/apply-transition", async (req, res) => {
       style,
     });
     const filterComplex =
-      `[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${fromStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS[a0];` +
-      `[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${toStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS[a1];` +
+      `[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${fromStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.fromGainDb)}[a0];` +
+      `[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${toStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.toGainDb)}[a1];` +
       `${previewJoin};[joined]loudnorm=I=-14:TP=-1.5,alimiter=limit=0.891:level=off[out]`;
 
     const cmd = [
@@ -4167,7 +4241,7 @@ app.post("/api/apply-transition", async (req, res) => {
     });
     if (!previewQuality.technicallyValid) {
       throw new Error(
-        `Transition preview failed technical validation: ${previewQuality.hardFailures.join(" ")}`,
+        `Transition preview failed musical quality validation: ${previewQuality.hardFailures.join(" ")}`,
       );
     }
     const previewEvidence = {
@@ -4220,6 +4294,9 @@ app.post("/api/apply-transition", async (req, res) => {
         actualToEntrySec: actualToEntry,
         previewPath: outputTransitionPath,
         previewEvidence,
+        renderPolicyVersion: TRANSITION_RENDER_POLICY_VERSION,
+        fromGainDb: levelMatch.fromGainDb,
+        toGainDb: levelMatch.toGainDb,
         error: null,
       };
     }
@@ -4279,6 +4356,11 @@ app.post("/api/apply-transition", async (req, res) => {
       estimatedQuality: Math.round(
         75 + (useBeatAlign ? 8 : 0) + (style === "mashup_layer" ? -5 : 5),
       ),
+      renderPolicyVersion: TRANSITION_RENDER_POLICY_VERSION,
+      fromGainDb: levelMatch.fromGainDb,
+      toGainDb: levelMatch.toGainDb,
+      measuredFromMeanDb: fromWindowLevel.meanDb,
+      measuredToMeanDb: toWindowLevel.meanDb,
       previewEvidence,
       assemblyHint:
         "Use actualFromExitSec / actualToEntrySec (or the recommended* fields) to trim the main snippets before concatenating with this transition file. Do NOT concat the full original snippets + this transition file.",
@@ -5024,6 +5106,53 @@ app.post("/api/render-review-candidate", async (req, res) => {
         );
       }
 
+      // Use the exact same attenuation-only level match as the preview. New
+      // Automatic executions carry these values durably; legacy/manual plans
+      // are measured here before their one deterministic render.
+      for (let index = 0; index < transitions.length; index++) {
+        const transition = transitions[index];
+        const duration = Number(
+          transition.durationUsed ??
+            transition.duration ??
+            transition.crossfadeDuration ??
+            4,
+        );
+        let fromGainDb = Number(transition.fromGainDb);
+        let toGainDb = Number(transition.toGainDb);
+        if (!Number.isFinite(fromGainDb) || !Number.isFinite(toGainDb)) {
+          const fromPath = trackPathMap[transition.fromTrackId];
+          const toPath = trackPathMap[transition.toTrackId];
+          const fromStartSec =
+            Number(transition._resolvedFromExitSec) - duration;
+          const toStartSec = Number(transition._resolvedToEntrySec);
+          if (!fromPath || !toPath || fromStartSec < 0) {
+            throw new Error(
+              `Transition ${index + 1} cannot be level-matched from its resolved source windows`,
+            );
+          }
+          const [fromLevel, toLevel] = await Promise.all([
+            measureAudioWindowLevel({
+              filePath: fromPath,
+              startSec: fromStartSec,
+              durationSec: duration,
+            }),
+            measureAudioWindowLevel({
+              filePath: toPath,
+              startSec: toStartSec,
+              durationSec: duration,
+            }),
+          ]);
+          const match = computeAttenuationOnlyLevelMatch({
+            fromMeanDb: fromLevel.meanDb,
+            toMeanDb: toLevel.meanDb,
+          });
+          fromGainDb = match.fromGainDb;
+          toGainDb = match.toGainDb;
+        }
+        transition._resolvedFromGainDb = fromGainDb;
+        transition._resolvedToGainDb = toGainDb;
+      }
+
       // === 1. Derive deterministic ordered segments (using ONLY the validated actual* values) ===
       const segments: Array<{
         trackId: string;
@@ -5031,6 +5160,10 @@ app.post("/api/render-review-candidate", async (req, res) => {
         start: number;
         end: number | null;
         label: string;
+        incomingGainDb: number;
+        outgoingGainDb: number;
+        incomingHoldSec: number;
+        outgoingHoldSec: number;
       }> = [];
       const xfadeDurations: number[] = [];
       const joinStyles: string[] = [];
@@ -5072,6 +5205,10 @@ app.post("/api/render-review-candidate", async (req, res) => {
             start: 0,
             end: fromExit,
             label: "seg_0",
+            incomingGainDb: 0,
+            outgoingGainDb: Number(t._resolvedFromGainDb),
+            incomingHoldSec: 0,
+            outgoingHoldSec: dur,
           });
         }
 
@@ -5127,6 +5264,19 @@ app.post("/api/render-review-candidate", async (req, res) => {
           start: toEntry,
           end: nextExit,
           label: `seg_${segments.length}`,
+          incomingGainDb: Number(t._resolvedToGainDb),
+          outgoingGainDb: nextT
+            ? Number(nextT._resolvedFromGainDb)
+            : 0,
+          incomingHoldSec: dur,
+          outgoingHoldSec: nextT
+            ? Number(
+                nextT.durationUsed ??
+                  nextT.duration ??
+                  nextT.crossfadeDuration ??
+                  4,
+              )
+            : 0,
         });
 
         xfadeDurations.push(dur);
@@ -5194,11 +5344,19 @@ app.post("/api/render-review-candidate", async (req, res) => {
       // For the LAST segment, inject afade fade-out for clean ending
       segments.forEach((seg, idx) => {
         const normChain =
-          "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=async=0,asetpts=PTS-STARTPTS";
+          "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=async=0";
         let atrim = `atrim=start=${seg.start}`;
         if (seg.end !== null && seg.end !== undefined) {
           atrim += `:end=${seg.end}`;
         }
+        const segmentDuration = (seg.end ?? seg.start) - seg.start;
+        const levelEnvelope = buildSegmentLevelEnvelope({
+          durationSec: segmentDuration,
+          incomingHoldSec: seg.incomingHoldSec,
+          incomingGainDb: seg.incomingGainDb,
+          outgoingHoldSec: seg.outgoingHoldSec,
+          outgoingGainDb: seg.outgoingGainDb,
+        });
 
         // Inject afade on the last segment for clean ending
         let fadeFilter = "";
@@ -5217,7 +5375,7 @@ app.post("/api/render-review-candidate", async (req, res) => {
         }
 
         filterLines.push(
-          `[${idx}:a]${normChain},${atrim}${fadeFilter}[${seg.label}]`,
+          `[${idx}:a]${normChain},${atrim},asetpts=PTS-STARTPTS,${levelEnvelope}${fadeFilter}[${seg.label}]`,
         );
       });
 

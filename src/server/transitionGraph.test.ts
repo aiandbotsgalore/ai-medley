@@ -8,6 +8,12 @@ import {
 } from "./transitionGraph";
 
 for (const style of SUPPORTED_TRANSITION_STYLES) {
+  const styleConfig = getTransitionStyleConfig(style);
+  assert.notDeepEqual(
+    [styleConfig.curve1, styleConfig.curve2],
+    ["exp", "exp"],
+    `${style} must not fade both songs nearly to silence at the center`,
+  );
   const filter = buildCanonicalAcrossfade({
     leftLabel: "left",
     rightLabel: "right",
@@ -52,6 +58,17 @@ for (const style of SUPPORTED_TRANSITION_STYLES) {
   );
   assert.equal(execution.status, 0, `${style}: ${execution.stderr}`);
 }
+
+assert.deepEqual(
+  getTransitionStyleConfig("dramatic_cut"),
+  { curve1: "dese", curve2: "dese", postJoinFilters: "" },
+  "A dramatic cut should make a focused handoff without a silent hole",
+);
+assert.deepEqual(
+  getTransitionStyleConfig("smooth_blend"),
+  { curve1: "qsin", curve2: "qsin", postJoinFilters: "" },
+  "A smooth blend should use an equal-power curve",
+);
 
 assert.match(
   buildCanonicalAcrossfade({

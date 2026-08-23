@@ -662,6 +662,52 @@ const VALIDATED_TRANSITION_DURATION_SEC = 4;
 const MAX_VARIANTS_PER_TERMINAL = 1_024;
 const MAX_ARRANGEMENT_VARIANTS = 8_192;
 
+export function scoreTransitionStyleFit(
+  requestedStyle: unknown,
+  transitionType: MedleyDesignPayload["transitionMatrixSummary"][number]["transitionType"],
+) {
+  const style = String(requestedStyle ?? "smooth-transitions");
+  if (style === "smooth-transitions" || style === "acoustic") {
+    switch (transitionType) {
+      case "smooth_blend":
+        return 1;
+      case "energy_lift":
+      case "energy_drop":
+      case "build_transition":
+      case "reset_moment":
+        return 0.62;
+      case "finale_launch":
+        return 0.42;
+      case "hard_cut":
+      case "surprise_contrast":
+        return 0.08;
+      default:
+        return 0.5;
+    }
+  }
+  if (style === "dj-set") {
+    switch (transitionType) {
+      case "smooth_blend":
+        return 0.86;
+      case "hard_cut":
+        return 0.78;
+      case "energy_lift":
+      case "build_transition":
+      case "finale_launch":
+        return 0.9;
+      default:
+        return 0.68;
+    }
+  }
+  if (style === "mashup") {
+    return transitionType === "hard_cut" ||
+      transitionType === "surprise_contrast"
+      ? 0.84
+      : 0.72;
+  }
+  return transitionType === "hard_cut" ? 0.55 : 0.72;
+}
+
 type ArrangementVariant = {
   transitions: MedleyDesignPayload["transitionMatrixSummary"];
   score: number;
@@ -752,6 +798,7 @@ export function buildValidatedArrangementOptions(
   context: SpecialistContext,
   limit = 8,
 ): ValidatedArrangementOption[] {
+  const requestedStyle = design.userConstraints.style;
   const targetDurationSec = projectBrief.targetDurationSec;
   const toleranceSec = Math.max(5, targetDurationSec * 0.1);
   const targetPartialDurationSec = Math.max(0, targetDurationSec - 30);
@@ -792,7 +839,14 @@ export function buildValidatedArrangementOptions(
             }
             return [{
             transitions: [...variant.transitions, transition],
-            score: variant.score + transition.score,
+            score:
+              variant.score +
+              transition.score * 0.75 +
+              scoreTransitionStyleFit(
+                requestedStyle,
+                transition.transitionType,
+              ) *
+                0.25,
               partialDurationSec:
                 variant.partialDurationSec +
                 segmentDurationSec -
@@ -833,6 +887,16 @@ export function buildValidatedArrangementOptions(
       });
       const edgeQuality = variant.score /
         Math.max(1, orderedTrackIds.length - 1);
+      const styleQuality =
+        variant.transitions.reduce(
+          (sum, transition) =>
+            sum +
+            scoreTransitionStyleFit(
+              requestedStyle,
+              transition.transitionType,
+            ),
+          0,
+        ) / Math.max(1, variant.transitions.length);
       const durationSec = estimateArrangementDurationSec(plan, context);
       const durationQuality = durationSec === null
         ? 0
@@ -853,9 +917,10 @@ export function buildValidatedArrangementOptions(
       return {
         plan,
         score:
-          scoredJourney.score.overall * 0.7 +
-          edgeQuality * 0.2 +
-          durationQuality * 0.1,
+          scoredJourney.score.overall * 0.6 +
+          edgeQuality * 0.15 +
+          durationQuality * 0.1 +
+          styleQuality * 0.15,
         journeyScore: scoredJourney.score,
         durationSec,
         errors: validateArrangementContext(plan, context),

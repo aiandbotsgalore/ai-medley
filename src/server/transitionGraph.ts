@@ -21,25 +21,25 @@ export function getTransitionStyleConfig(
 ): TransitionStyleConfig {
   switch (style) {
     case "smooth_blend":
-      return { curve1: "tri", curve2: "tri", postJoinFilters: "" };
+      return { curve1: "qsin", curve2: "qsin", postJoinFilters: "" };
     case "beat_aligned":
-      return { curve1: "log", curve2: "log", postJoinFilters: "" };
+      return { curve1: "qsin", curve2: "qsin", postJoinFilters: "" };
     case "energy_ramp":
       return {
-        curve1: "exp",
-        curve2: "exp",
+        curve1: "qsin",
+        curve2: "qsin",
         postJoinFilters: ",highpass=f=80",
       };
     case "harmonic_blend":
       return {
-        curve1: "tri",
-        curve2: "tri",
+        curve1: "qsin",
+        curve2: "qsin",
         postJoinFilters: ",equalizer=f=200:width_type=h:width=1:g=-2",
       };
     case "dramatic_cut":
-      return { curve1: "exp", curve2: "exp", postJoinFilters: "" };
+      return { curve1: "dese", curve2: "dese", postJoinFilters: "" };
     case "reset_moment":
-      return { curve1: "log", curve2: "log", postJoinFilters: "" };
+      return { curve1: "qsin", curve2: "qsin", postJoinFilters: "" };
     case "mashup_layer":
       throw new Error(
         "mashup_layer is disabled until canonical timeline parity is implemented",

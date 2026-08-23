@@ -53,8 +53,33 @@ assert.deepEqual(session.executionResults[1]["transition-1"], {
   },
   error: null,
 });
+
+hydrateAutomaticTransitionReplay({
+  session,
+  executionVersion: 2,
+  transitionId: "transition-level-matched",
+  request: { transitionId: "transition-level-matched" },
+  result: {
+    success: true,
+    actualFromExitSec: 40,
+    actualToEntrySec: 8,
+    outputPath: "workdir/resume-session/transition-level-matched.mp3",
+    renderPolicyVersion: 2,
+    fromGainDb: -5.9,
+    toGainDb: 0,
+  },
+});
+assert.equal(
+  session.executionResults[2]["transition-level-matched"].renderPolicyVersion,
+  2,
+);
+assert.equal(
+  session.executionResults[2]["transition-level-matched"].fromGainDb,
+  -5.9,
+);
 assert.deepEqual(session.registeredFiles, [
   "workdir/resume-session/transition-1.mp3",
+  "workdir/resume-session/transition-level-matched.mp3",
 ]);
 
 hydrateAutomaticTransitionReplay({

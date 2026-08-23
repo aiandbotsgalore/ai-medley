@@ -174,6 +174,10 @@ export const ResolvedTransitionSchema = ArrangementTransitionSchema.extend({
   durationUsed: z.number().positive().max(30),
   outputPath: z.string().trim().max(1_000).nullable(),
   executionVersion: z.number().int().positive(),
+  // Optional so candidates rendered before level matching remain readable.
+  renderPolicyVersion: z.number().int().positive().optional(),
+  fromGainDb: z.number().min(-24).max(0).optional(),
+  toGainDb: z.number().min(-24).max(0).optional(),
 });
 
 export const TransitionPreviewQualitySchema = z.strictObject({
@@ -213,6 +217,9 @@ export const TransitionPreviewArtifactSchema = z.strictObject({
   actualFromExitSec: z.number().nonnegative(),
   actualToEntrySec: z.number().nonnegative(),
   durationUsed: z.number().positive().max(30),
+  renderPolicyVersion: z.number().int().positive().optional(),
+  fromGainDb: z.number().min(-24).max(0).optional(),
+  toGainDb: z.number().min(-24).max(0).optional(),
   correctionPolicyVersion: z.number().int().positive(),
   correctionPreset: CorrectionPresetSchema.nullable(),
   quality: TransitionPreviewQualitySchema,
