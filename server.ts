@@ -192,6 +192,8 @@ import {
   assertValidLocalAnalysis,
   hashAnalysisSource,
   isReusableLocalAnalysis,
+  readAnalysisCache,
+  writeAnalysisCache,
 } from "./src/server/analysisContract";
 import { AnalysisJobRegistry, type AnalysisJob } from "./src/server/analysisJobRegistry";
 import {
@@ -2602,6 +2604,42 @@ app.post("/api/audio-analysis/local", async (req, res) => {
         cacheStatus: "current",
       });
     }
+    const cachedAnalysis = readAnalysisCache(libraryDir, sourceHash);
+    if (cachedAnalysis) {
+      if (!analysisJobs.isCurrent(job)) {
+        throw new DOMException("Analysis superseded", "AbortError");
+      }
+      const medleyIntelligence = entry
+        ? retargetTrackIntelligence(
+            cachedAnalysis.medleyIntelligence,
+            entry.id,
+            entry.originalName,
+          )
+        : cachedAnalysis.medleyIntelligence;
+      if (entry && saveToLibrary && (!entry.localAnalysis || !entry.medleyIntelligence)) {
+        updateLibraryEntry(entry.id, {
+          analysis: cachedAnalysis.analysisText,
+          localAnalysis: cachedAnalysis.analysis,
+          medleyIntelligence,
+          localAnalysisUpdatedAt: new Date().toISOString(),
+          localAnalysisStatus: {
+            state: "valid",
+            cacheKey: cachedAnalysis.analysis.localAnalysisV2.cacheKey,
+            schemaVersion: cachedAnalysis.analysis.localAnalysisV2.schemaVersion,
+            analyzerVersion: cachedAnalysis.analysis.localAnalysisV2.analyzerVersion,
+            fileHash: sourceHash,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+      }
+      return res.json({
+        analysis: cachedAnalysis.analysis,
+        analysisText: cachedAnalysis.analysisText,
+        medleyIntelligence,
+        clips: entry?.analysisClips || [],
+        cacheStatus: "global_cache",
+      });
+    }
     const result = await analyzeLocalAudioFile({
       filePath: resolvedPath,
       workDir,
@@ -2611,6 +2649,11 @@ app.post("/api/audio-analysis/local", async (req, res) => {
       sourceHash,
     });
     assertValidLocalAnalysis(result.analysis, sourceHash);
+    writeAnalysisCache(libraryDir, sourceHash, {
+      analysis: result.analysis,
+      analysisText: result.analysisText,
+      medleyIntelligence: result.medleyIntelligence,
+    });
     const clips = includeClips
       ? await createAnalysisClips(
           resolvedPath,

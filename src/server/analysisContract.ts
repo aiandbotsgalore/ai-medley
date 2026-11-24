@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 
 export const LOCAL_ANALYSIS_SCHEMA_VERSION = "local_audio_analysis_v2";
 export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.3.0";
@@ -140,3 +141,53 @@ export function isReusableLocalAnalysis(
 ) {
   return getLocalAnalysisValidationErrors(analysis, expectedFileHash).length === 0;
 }
+
+export function getAnalysisCachePath(dataRoot: string, fileHash: string): string {
+  return path.join(dataRoot, "library", "analysis-cache", `${fileHash}.json`);
+}
+
+export function readAnalysisCache(
+  dataRoot: string,
+  fileHash: string,
+): {
+  analysis: any;
+  analysisText: string;
+  medleyIntelligence: any;
+} | null {
+  const cachePath = getAnalysisCachePath(dataRoot, fileHash);
+  if (!fs.existsSync(cachePath)) return null;
+  try {
+    const raw = fs.readFileSync(cachePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.analysisText === "string" &&
+      parsed.medleyIntelligence &&
+      isReusableLocalAnalysis(parsed.analysis, fileHash)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupt cache reads and recompute safely
+  }
+  return null;
+}
+
+export function writeAnalysisCache(
+  dataRoot: string,
+  fileHash: string,
+  data: {
+    analysis: any;
+    analysisText: string;
+    medleyIntelligence: any;
+  },
+): void {
+  const dir = path.join(dataRoot, "library", "analysis-cache");
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const cachePath = getAnalysisCachePath(dataRoot, fileHash);
+  const tempPath = `${cachePath}.tmp_${Date.now()}_${crypto.randomUUID()}`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), "utf8");
+  fs.renameSync(tempPath, cachePath);
+}
+
