@@ -877,6 +877,64 @@ function buildVocalActivity(
   };
 }
 
+export function findNearestVocalRestBoundary(
+  vocalActivity: LocalAnalysisV2["vocalActivity"],
+  targetSec: number,
+  searchWindowSec = 2.0,
+): { timeSec: number; adjusted: boolean; presenceProbability: number } {
+  if (!vocalActivity?.windows?.length || targetSec <= 0) {
+    return { timeSec: targetSec, adjusted: false, presenceProbability: 0 };
+  }
+  const minTime = Math.max(0, targetSec - searchWindowSec);
+  const maxTime = targetSec + searchWindowSec;
+  const candidateWindows = vocalActivity.windows.filter(
+    (w) => w.endSec >= minTime && w.startSec <= maxTime,
+  );
+  if (!candidateWindows.length) {
+    return { timeSec: targetSec, adjusted: false, presenceProbability: 0 };
+  }
+
+  const targetWindow =
+    candidateWindows.find(
+      (w) => w.startSec <= targetSec && w.endSec >= targetSec,
+    ) || candidateWindows[0];
+
+  if (targetWindow.presenceProbability <= 0.35) {
+    return {
+      timeSec: targetSec,
+      adjusted: false,
+      presenceProbability: targetWindow.presenceProbability,
+    };
+  }
+
+  let bestWindow = candidateWindows[0];
+  for (const win of candidateWindows) {
+    if (win.presenceProbability < bestWindow.presenceProbability) {
+      bestWindow = win;
+    }
+  }
+
+  if (
+    bestWindow.presenceProbability <= 0.45 &&
+    bestWindow.presenceProbability < targetWindow.presenceProbability - 0.15
+  ) {
+    const distToStart = Math.abs(bestWindow.startSec - targetSec);
+    const distToEnd = Math.abs(bestWindow.endSec - targetSec);
+    const snappedTime = distToStart <= distToEnd ? bestWindow.startSec : bestWindow.endSec;
+    return {
+      timeSec: Math.max(0, Number(snappedTime.toFixed(3))),
+      adjusted: true,
+      presenceProbability: bestWindow.presenceProbability,
+    };
+  }
+
+  return {
+    timeSec: targetSec,
+    adjusted: false,
+    presenceProbability: targetWindow.presenceProbability,
+  };
+}
+
 function estimateKey(chroma: number[]) {
   const keys = [
     "C",
@@ -1750,12 +1808,18 @@ function buildSegments(input: {
       labels.push("pre_finale_build_candidate");
     if (section.start < duration * 0.25 && section.energy >= 82)
       labels.push("first_strong_entrance");
+    const rawEnd = Math.min(
+      duration || section.end,
+      Math.max(section.end, section.start + 12),
+    );
+    const vocalSnap = findNearestVocalRestBoundary(vocalActivity, rawEnd, 2.0);
+    const adjustedEnd =
+      vocalSnap.adjusted && vocalSnap.timeSec >= section.start + 8
+        ? vocalSnap.timeSec
+        : rawEnd;
     addSegment(
       section.start,
-      Math.min(
-        duration || section.end,
-        Math.max(section.end, section.start + 12),
-      ),
+      adjustedEnd,
       labels,
       0.62 + clamp01(section.energy / 100) * 0.22,
       "High local energy plus spectral/onset support; chorus/hook label is heuristic, not lyric-confirmed.",
