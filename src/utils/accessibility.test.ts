@@ -16,7 +16,8 @@ assert.equal(getAdjacentTab("workshop", "End"), "history");
 const root = process.cwd();
 const read = (relativePath: string) =>
   fs.readFileSync(path.join(root, relativePath), "utf8");
-const app = read("src/App.tsx");
+const app =
+  read("src/App.tsx") + read("src/components/SessionWorkspaceView.tsx");
 const config = read("src/components/ConfigPanel.tsx");
 const library = read("src/components/LibrarySidebar.tsx");
 const history = read("src/components/HistoryBrowser.tsx");

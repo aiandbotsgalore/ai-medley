@@ -2,12 +2,14 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Upload, Play, Loader2, AlertCircle, CircleCheck } from "lucide-react";
 import Header from "./components/Header";
 import LibrarySidebar, { type LibraryFile } from "./components/LibrarySidebar";
+import { logStore } from "./utils/logStore";
 import { reconcileSelectedTrackIds, toggleSelectedTrackId } from "./utils/librarySelection";
 import {
   shouldResetManualToolFailure,
   shouldSendManualToolResponses,
 } from "./utils/manualRunState";
 import CandidateReviewPanel from "./components/CandidateReviewPanel";
+import SessionWorkspaceView from "./components/SessionWorkspaceView";
 import type { CandidateReviewProjection } from "./server/candidateReviewProjection";
 import ConfigPanel, {
   type MedleyConfig,
@@ -274,7 +276,6 @@ export default function App() {
     statusRef.current = status;
   }, [status]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
   const [summary, setSummary] = useState<string | null>(null);
   const [manualReviewData, setManualReviewData] = useState<AutomaticSessionViewResponse | null>(null);
   const [legacyHistoryFinalSessionId, setLegacyHistoryFinalSessionId] = useState<string | null>(null);
@@ -363,7 +364,7 @@ export default function App() {
   }, []);
 
   const addLog = useCallback((msg: string) => {
-    setLogs((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`]);
+    logStore.addLog(msg);
   }, []);
 
   const commitSelectedTrackIds = useCallback((next: string[]) => {
@@ -487,7 +488,11 @@ export default function App() {
       .then(async (response) => ({ response, payload: await response.json().catch(() => ({})) }))
       .then(({ response, payload }) => {
         if (cancelled || !response.ok || !Array.isArray(payload.sessions)) return;
-        const review = payload.sessions[0] as CandidateReviewProjection | undefined;
+        const review = (payload.sessions as CandidateReviewProjection[]).find(
+          (item) =>
+            item.candidateCount > 0 &&
+            (item.status !== "finalized" || item.final?.integrityVerified !== true),
+        );
         if (review?.candidateCount) {
           setSessionId(review.sessionId);
           sessionIdRef.current = review.sessionId;
@@ -495,11 +500,7 @@ export default function App() {
             stateRevision: review.stateRevision,
             state: review.state,
           }, manifest: null, review });
-          setStatus(
-            review.status === "finalized" && review.final?.integrityVerified
-              ? "completed"
-              : "manual_review_required",
-          );
+          setStatus("manual_review_required");
         }
       })
       .catch(() => {});
@@ -513,13 +514,29 @@ export default function App() {
 
     const loadConfig = async () => {
       try {
-        const rawStored = localStorage.getItem(CONFIG_STORAGE_KEY);
-        const storedConfig = rawStored ? JSON.parse(rawStored) : {};
+        let storedConfig: Record<string, unknown> = {};
+        try {
+          const rawStored = localStorage.getItem(CONFIG_STORAGE_KEY);
+          if (rawStored) {
+            const parsed = JSON.parse(rawStored);
+            if (parsed && typeof parsed === "object") {
+              storedConfig = parsed;
+            }
+          }
+        } catch {
+          // Ignore browser storage read errors (e.g., Chrome LevelDB FILE_ERROR_NO_SPACE)
+        }
         const serverConfig = await fetch("/api/config")
           .then((r) => r.json())
           .catch(() => ({}));
+        const mergedStoredConfig = {
+          ...storedConfig,
+          ...(serverConfig?.uiConfig && typeof serverConfig.uiConfig === "object"
+            ? serverConfig.uiConfig
+            : {}),
+        };
         const migration = migrateMedleyConfigWithNotices(
-          storedConfig,
+          mergedStoredConfig,
           serverConfig,
         );
 
@@ -547,10 +564,22 @@ export default function App() {
 
   useEffect(() => {
     if (!configLoaded) return;
-    localStorage.setItem(
-      CONFIG_STORAGE_KEY,
-      JSON.stringify({ ...config, geminiApiKey: "", openrouterApiKey: "" }),
-    );
+    const sanitized = {
+      ...config,
+      geminiApiKey: "",
+      openrouterApiKey: "",
+      cheaperInferenceApiKey: "",
+    };
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(sanitized));
+    } catch {
+      // Ignore browser localStorage quota / FILE_ERROR_NO_SPACE errors; server UI config persists on G:
+    }
+    fetch("/api/config/ui", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sanitized),
+    }).catch(() => {});
   }, [config, configLoaded]);
 
   // Prevent page-level drag/drop
@@ -570,19 +599,23 @@ export default function App() {
     setErrorMessage(null);
     setUploadProgress({ current: 0, total: newFiles.length });
     try {
-      let count = 0;
-      for (const f of newFiles) {
+      const BATCH_SIZE = 5;
+      let uploadedCount = 0;
+      for (let i = 0; i < newFiles.length; i += BATCH_SIZE) {
+        const batch = newFiles.slice(i, i + BATCH_SIZE);
         const formData = new FormData();
-        formData.append("files", f);
+        for (const file of batch) {
+          formData.append("files", file);
+        }
         const res = await fetch("/api/library", {
           method: "POST",
           body: formData,
         });
         if (!res.ok) throw new Error((await res.text()) || res.statusText);
-        count++;
-        setUploadProgress({ current: count, total: newFiles.length });
-        await fetchLibrary();
+        uploadedCount += batch.length;
+        setUploadProgress({ current: uploadedCount, total: newFiles.length });
       }
+      await fetchLibrary();
       setUploadProgress(null);
       setStatus("idle");
     } catch (e: any) {
@@ -692,6 +725,10 @@ export default function App() {
           targetDurationMinutes: config.targetDuration,
           crossfadeDurationSeconds: config.crossfadeDuration,
           customInstructions: config.customInstructions || undefined,
+          openingTrackId:
+            config.openingTrackId && lib.some((track) => track.id === config.openingTrackId)
+              ? config.openingTrackId
+              : undefined,
         },
       }),
       signal,
@@ -747,7 +784,7 @@ export default function App() {
     });
     sessionIdRef.current = sid;
     if (!resumeState) {
-      setLogs([]);
+      logStore.clear();
       setSummary(null);
       metricsManager.resetMetrics();
     } else {
@@ -1782,7 +1819,7 @@ export default function App() {
         if (isActiveRequest()) {
           setStatus("idle");
           setRunStartedAt(null);
-          setLogs([]);
+          logStore.clear();
           metricsManager.resetMetrics();
           sessionManager.resetSession();
           setSummary(null);
@@ -1864,7 +1901,7 @@ export default function App() {
     setCurrentPhase("");
     setSpecialistRole(null);
     setSpecialistModel("");
-    setLogs([]);
+    logStore.clear();
     setSummary(null);
     setErrorMessage(null);
     setManualReviewData(null);
@@ -2030,6 +2067,11 @@ export default function App() {
                 targetDurationMinutes: config.targetDuration,
                 crossfadeDurationSeconds: config.crossfadeDuration,
                 customInstructions: config.customInstructions || undefined,
+                openingTrackId:
+                  config.openingTrackId &&
+                  workflowLibrary.some((track) => track.id === config.openingTrackId)
+                    ? config.openingTrackId
+                    : undefined,
               },
             }),
             signal,
@@ -2364,19 +2406,43 @@ export default function App() {
     );
   };
 
-  const discardCheckpoint = async (sessionId: string) => {
+  const discardCheckpoint = async (targetSessionId: string) => {
     activeRequestSequenceRef.current++;
     cancelRunGeneration(runGenerationRef, abortRef.current);
-    const response = await fetch(`/api/session/${encodeURIComponent(sessionId)}/discard`, {
-      method: "DELETE",
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      await refreshCandidateReview(sessionId).catch(() => {});
-      setCandidateReviewError(
-        payload.error || "This session could not be discarded because rendered drafts are preserved.",
-      );
+    setCheckpoints((prev) =>
+      prev.filter((cp) => cp.sessionId !== targetSessionId),
+    );
+    if (
+      sessionIdRef.current === targetSessionId ||
+      sessionId === targetSessionId ||
+      manualReviewData?.review?.sessionId === targetSessionId
+    ) {
+      handleNewSession();
     }
+    await Promise.allSettled([
+      fetch(`/api/session/${encodeURIComponent(targetSessionId)}/discard`, {
+        method: "DELETE",
+      }),
+      fetch(`/api/checkpoint/${encodeURIComponent(targetSessionId)}`, {
+        method: "DELETE",
+      }),
+    ]);
+    await fetchCheckpoints();
+  };
+
+  const discardAllCheckpoints = async () => {
+    const ids = checkpoints.map((cp) => cp.sessionId).filter(Boolean);
+    setCheckpoints([]);
+    await Promise.allSettled(
+      ids.flatMap((id) => [
+        fetch(`/api/session/${encodeURIComponent(id)}/discard`, {
+          method: "DELETE",
+        }),
+        fetch(`/api/checkpoint/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        }),
+      ]),
+    );
     await fetchCheckpoints();
   };
 
@@ -2399,7 +2465,7 @@ export default function App() {
         setStatus("error");
       }
     });
-    setLogs([]);
+    logStore.clear();
     setActiveTab("workshop");
   };
 
@@ -2591,6 +2657,12 @@ export default function App() {
     hasProviderKey &&
     configLoaded &&
     engineStatus === "online";
+  const activeUiProvider =
+    config.modelMode === "automatic"
+      ? config.provider === "cheaper-inference"
+        ? "cheaper-inference"
+        : "openrouter"
+      : config.provider;
   const workflowPresentation = deriveWorkflowPresentation({
     status,
     review: manualReviewData?.review,
@@ -2599,9 +2671,9 @@ export default function App() {
     configLoaded,
     hasProviderCredential: hasProviderKey,
     providerLabel:
-      config.modelMode === "automatic"
-        ? "OpenRouter"
-        : config.provider === "gemini"
+      activeUiProvider === "cheaper-inference"
+        ? "CheaperInference"
+        : activeUiProvider === "gemini"
           ? "Gemini"
           : "OpenRouter",
     currentPhase:
@@ -2620,7 +2692,6 @@ export default function App() {
   const renderDiagnostics = (defaultOpen = false) => (
     <DiagnosticsDrawer
       status={status}
-      logs={logs}
       currentPhase={
         metricsManager.metrics?.phase ?? sessionManager.currentPhase ?? null
       }
@@ -2643,9 +2714,7 @@ export default function App() {
     <div className="min-h-[100dvh] bg-[var(--surface-deep)] text-[var(--text-primary)] selection:bg-[var(--signal-creative)]/25 lg:h-[100dvh] overflow-y-auto overflow-x-hidden lg:overflow-hidden flex flex-col">
       <Header
         status={status}
-        provider={
-          config.modelMode === "automatic" ? "openrouter" : config.provider
-        }
+        provider={activeUiProvider}
         currentModel={
           config.modelMode === "automatic"
             ? specialistModel
@@ -2692,12 +2761,11 @@ export default function App() {
             library={library}
             selectedTrackIds={selectedTrackIds}
             status={status}
-            provider={
-              config.modelMode === "automatic" ? "openrouter" : config.provider
-            }
+            provider={activeUiProvider}
             automaticStrategy={config.automaticStrategy}
             credentialConfigured={hasProviderKey}
             engineStatus={engineStatus}
+            onOpenConfig={() => setShowConfig(true)}
             onRemove={removeFile}
             onReorder={reorderLibrary}
             onToggleSelected={(id) =>
@@ -2781,227 +2849,33 @@ export default function App() {
               onOpenReviewable={openReviewableFromHistory}
             />
           ) : isInputStage ? (
-            <div className="custom-scrollbar flex-1 overflow-y-auto p-4 md:p-8">
-              <div className="mx-auto w-full max-w-3xl">
-              <header className="mb-6">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--signal-creative)]">
-                  Prepare your session
-                </p>
-                <h2 className="mt-2 text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-                  {workflowPresentation.title}
-                </h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--text-secondary)]">
-                  {workflowPresentation.message}
-                </p>
-              </header>
-
-              {library.length > 0 && (
-                <section
-                  aria-labelledby="mix-brief-title"
-                  className="mb-5 grid gap-3 rounded-2xl border border-white/8 bg-[var(--surface-panel)] p-4 sm:grid-cols-3 sm:p-5"
-                >
-                  <div>
-                    <h3 id="mix-brief-title" className="text-xs text-[var(--text-muted)]">
-                      Workflow
-                    </h3>
-                    <p className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
-                      {config.modelMode === "automatic"
-                        ? config.automaticStrategy === "ai-best-mix"
-                          ? "AI Best Mix"
-                          : "Automatic"
-                        : "Manual Model"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[var(--text-muted)]">Mix brief</p>
-                    <p className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
-                      {config.targetDuration} min · {config.crossfadeDuration} sec blends
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[var(--text-muted)]">Readiness</p>
-                    <p className={`mt-1 text-sm font-semibold ${
-                      canStart && engineStatus === "online"
-                        ? "text-[var(--signal-verified)]"
-                        : "text-[var(--signal-creative)]"
-                    }`}>
-                      {engineStatus === "offline"
-                        ? "Local engine unavailable"
-                        : !hasProviderKey
-                          ? "Provider setup needed"
-                          : selectedLibrary.length < 2
-                            ? "Select at least 2 tracks"
-                            : engineStatus === "checking"
-                              ? "Checking local engine"
-                              : "Ready to create drafts"}
-                    </p>
-                  </div>
-                </section>
-              )}
-
-              {/* Drop zone */}
-              <label
-                htmlFor="audio-file-upload"
-                aria-disabled={isUploading}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleFileDrop}
-                className={`group block w-full cursor-pointer rounded-2xl border border-dashed text-center transition ${
-                  library.length
-                    ? "border-white/12 bg-white/[0.02] p-4 hover:border-[var(--signal-creative)]/45"
-                    : "border-white/12 bg-[var(--surface-panel)] p-8 hover:border-[var(--signal-creative)]/45 sm:p-12"
-                }`}
-              >
-                <Upload
-                  aria-hidden="true"
-                  className={`mx-auto text-[var(--text-muted)] transition-colors group-hover:text-[var(--signal-creative)] ${
-                    library.length ? "mb-2 h-5 w-5" : "mb-4 h-10 w-10"
-                  }`}
-                />
-                <div className="text-sm font-semibold text-[var(--text-primary)]">
-                  {library.length ? "Add more audio" : "Add your audio tracks"}
-                </div>
-                <p id="audio-upload-help" className="mt-1 text-xs text-[var(--text-muted)]">
-                  MP3, WAV, FLAC, AAC, or OGG · Click to browse
-                </p>
-                <input
-                  id="audio-file-upload"
-                  type="file"
-                  multiple
-                  accept="audio/*"
-                  disabled={isUploading}
-                  aria-describedby="audio-upload-help"
-                  className="sr-only"
-                  ref={fileInputRef}
-                  onChange={(e) =>
-                    e.target.files &&
-                    uploadToLibrary(Array.from(e.target.files))
-                  }
-                />
-              </label>
-
-              {/* Upload progress */}
-              {isUploading && uploadProgress && (
-                <div className="mt-5 w-full rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.04] p-4">
-                  <div className="mb-2 flex items-center text-xs font-semibold text-[var(--signal-creative)]">
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />{" "}
-                    Adding tracks…
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Upload progress"
-                    aria-valuemin={0}
-                    aria-valuemax={uploadProgress.total}
-                    aria-valuenow={uploadProgress.current}
-                    className="w-full bg-[#111] h-1.5 rounded-full overflow-hidden"
-                  >
-                    <div
-                      className="h-full rounded-full bg-[var(--signal-creative)] transition-all duration-300"
-                      style={{
-                        width: `${(uploadProgress.current / uploadProgress.total) * 100}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="mt-1.5 text-xs font-mono text-[var(--text-muted)] text-right">
-                    {uploadProgress.current}/{uploadProgress.total}
-                  </div>
-                </div>
-              )}
-
-              {/* Error display */}
-              {status === "error" && errorMessage && (
-                <div className="mt-6 w-full rounded-xl border border-[var(--signal-danger)]/30 bg-[var(--signal-danger)]/[0.055] p-4 text-[var(--signal-danger)]">
-                  <div role="alert" aria-live="assertive" className="flex items-start gap-3 text-sm">
-                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-semibold">No final MP3 was created</div>
-                      <div className="mt-1 text-xs leading-5 opacity-90">{errorMessage}</div>
-                      <div className="mt-2 text-xs text-[var(--text-secondary)]">
-                        Your source tracks and any registered drafts remain preserved.
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <button type="button" onClick={startMedley} disabled={!canStart || isUploading} className="min-h-11 rounded-lg bg-red-300 px-4 text-xs font-bold text-black disabled:opacity-40">Retry AI</button>
-                    <button type="button" onClick={() => setShowConfig(true)} className="min-h-11 rounded-lg border border-white/20 px-4 text-xs font-bold text-white">Change model</button>
-                    <button type="button" onClick={handleNewSession} className="min-h-11 rounded-lg border border-white/20 px-4 text-xs font-bold text-[var(--text-secondary)]">Cancel</button>
-                  </div>
-                  <div className="mt-4 text-[var(--text-primary)]">
-                    {renderDiagnostics(false)}
-                  </div>
-                </div>
-              )}
-
-              {/* Checkpoint resume banner */}
-              {checkpoints.length > 0 && (
-                <section aria-labelledby="interrupted-sessions-title" className="mt-6 w-full rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.035] p-4">
-                  <h3 id="interrupted-sessions-title" className="mb-3 text-xs font-semibold text-[var(--signal-creative)]">
-                    Interrupted Sessions
-                  </h3>
-                  {checkpoints.map((cp) => (
-                    <div
-                      key={cp.sessionId}
-                      className="flex flex-wrap items-center gap-3 border-t border-white/5 py-3 first:border-t-0"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="truncate text-xs font-semibold text-white">
-                          {"workflowMode" in cp
-                            ? cp.activeModel || "Automatic Specialist Team"
-                            : cp.model}
-                        </div>
-                        <div className="mt-1 text-xs text-[var(--text-muted)]">
-                          {"workflowMode" in cp
-                            ? `${stageLabels[cp.stage]} · correction ${cp.correctionCount}/${MAX_CORRECTION_RETRIES}`
-                            : `Iteration ${cp.iterations} · ${cp.currentPhase || "Unknown phase"}`}
-                          {" · "}
-                          {new Date(cp.savedAt).toLocaleString()}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => resumeFromCheckpoint(cp)}
-                        className="min-h-11 shrink-0 rounded-lg border border-[var(--signal-creative)]/45 px-3 text-xs font-semibold text-[var(--signal-creative)] transition hover:bg-[var(--signal-creative)]/10"
-                      >
-                        Resume
-                      </button>
-                      <button
-                        onClick={() => discardCheckpoint(cp.sessionId)}
-                        className="min-h-11 shrink-0 rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
-                      >
-                        Discard
-                      </button>
-                    </div>
-                  ))}
-                </section>
-              )}
-
-              {/* Start button */}
-              <button
-                onClick={startMedley}
-                disabled={!canStart || isUploading}
-                className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--signal-creative)] px-8 py-3.5 text-sm font-bold text-[#17100a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[var(--text-muted)] sm:w-auto"
-              >
-                <Play className="w-4 h-4" />
-                Create medley drafts
-              </button>
-              {library.length < 2 && library.length > 0 && (
-                <p className="mt-3 text-xs text-[var(--text-muted)]">
-                  Need at least 2 tracks to build a medley
-                </p>
-              )}
-              {library.length >= 2 && !hasProviderKey && (
-                <p className="mt-3 text-xs text-[var(--text-muted)]">
-                  Open Settings and add a{" "}
-                  {config.provider === "gemini" ? "Gemini" : "OpenRouter"} API
-                  key
-                </p>
-              )}
-              {engineStatus === "offline" && (
-                <p className="mt-3 text-xs text-[var(--signal-danger)]">
-                  The local engine is unavailable. Restart the app server, then
-                  refresh this page.
-                </p>
-              )}
-              </div>
-            </div>
+            <SessionWorkspaceView
+              workflowPresentation={workflowPresentation}
+              library={library}
+              selectedLibrary={selectedLibrary}
+              config={config}
+              onUpdateConfig={(partial) => setConfig((prev) => ({ ...prev, ...partial }))}
+              canStart={canStart}
+              engineStatus={engineStatus}
+              hasProviderKey={hasProviderKey}
+              isUploading={isUploading}
+              uploadProgress={uploadProgress}
+              handleFileDrop={handleFileDrop}
+              fileInputRef={fileInputRef}
+              uploadToLibrary={uploadToLibrary}
+              status={status}
+              errorMessage={errorMessage}
+              startMedley={startMedley}
+              setShowConfig={setShowConfig}
+              handleNewSession={handleNewSession}
+              renderDiagnostics={renderDiagnostics}
+              checkpoints={checkpoints}
+              resumeFromCheckpoint={resumeFromCheckpoint}
+              discardCheckpoint={discardCheckpoint}
+              discardAllCheckpoints={discardAllCheckpoints}
+              stageLabels={stageLabels}
+              maxCorrectionRetries={MAX_CORRECTION_RETRIES}
+            />
           ) : status === "running" ? (
             <ProductionWorkspace
               presentation={workflowPresentation}
@@ -3014,6 +2888,7 @@ export default function App() {
           ) : (status === "manual_review_required" || status === "completed") && manualReviewData?.review ? (
             <CandidateReviewPanel
               projection={manualReviewData.review}
+              libraryFiles={library}
               busy={candidateReviewBusy}
               error={candidateReviewError}
               onRefresh={() => {
@@ -3022,6 +2897,9 @@ export default function App() {
                   .catch((error) => setCandidateReviewError(error.message || "Could not refresh candidate status"))
                   .finally(() => setCandidateReviewBusy(false));
               }}
+              onDiscard={() =>
+                void discardCheckpoint(manualReviewData.review.sessionId)
+              }
               onApprove={(candidateId, tags) =>
                 void approveAndFinalizeCandidate(candidateId, tags)
               }

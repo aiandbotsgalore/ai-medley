@@ -103,17 +103,17 @@ function writeJournalAtomic(
   const directory = path.dirname(target);
   fs.mkdirSync(directory, { recursive: true });
   const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
-  const descriptor = fs.openSync(temporary, "wx");
+  let descriptor: number | null = null;
   try {
+    descriptor = fs.openSync(temporary, "wx");
     fs.writeFileSync(descriptor, JSON.stringify(journal, null, 2), "utf8");
     fs.fsyncSync(descriptor);
-  } finally {
     fs.closeSync(descriptor);
-  }
-  try {
+    descriptor = null;
     fs.renameSync(temporary, target);
   } catch (error) {
-    fs.rmSync(temporary, { force: true });
+    if (descriptor !== null) fs.closeSync(descriptor);
+    if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
     throw error;
   }
 }

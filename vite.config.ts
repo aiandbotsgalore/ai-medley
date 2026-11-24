@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig(() => {
   return {
+    envDir: false as const,
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
@@ -15,6 +16,9 @@ export default defineConfig(() => {
       // This app runs Vite through a custom Express server. Disabling HMR avoids
       // stale websocket retries against Vite's fallback HMR port during restarts.
       hmr: false,
+      watch: {
+        ignored: ["**/.env", "**/.env.*", "**/workdir/**", "**/library/**"],
+      },
     },
   };
 });

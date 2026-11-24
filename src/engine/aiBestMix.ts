@@ -33,6 +33,34 @@ export type AiBestMixCurationChoice = z.infer<
   typeof AiBestMixCurationChoiceSchema
 >;
 
+export function maxPossibleSubsetMedleyDurationSec(
+  design: MedleyDesignPayload,
+  trackIds: string[],
+  targetDurationSec: number,
+  finalTailSec = 30,
+  crossfadeSec = 4,
+): number {
+  const byId = new Map(
+    design.tracks.map((track) => [track.trackId, Math.max(0, track.durationSec || 0)]),
+  );
+  const durations = trackIds
+    .map((trackId) => byId.get(trackId) ?? 0)
+    .filter((duration) => duration > 0)
+    .sort((a, b) => b - a);
+  if (durations.length < 2) return 0;
+  const maxSegmentSec =
+    durations.length >= 3 && targetDurationSec > 0
+      ? targetDurationSec * (targetDurationSec >= 180 ? 0.6 : 0.8)
+      : Infinity;
+  let total = 0;
+  for (let index = 0; index < durations.length - 1; index++) {
+    total += Math.min(durations[index], maxSegmentSec);
+  }
+  total += Math.min(durations.at(-1)!, finalTailSec);
+  total -= (durations.length - 1) * crossfadeSec;
+  return Math.max(0, total);
+}
+
 export function buildAiBestMixCurationOptions(
   design: MedleyDesignPayload,
   input: {
@@ -58,16 +86,64 @@ export function buildAiBestMixCurationOptions(
       Math.round(input.maximumTracks || poolIds.length),
     ),
   );
-  const journeys = planGlobalTrackJourneys(design, {
+  const targetDurationSec = Math.max(0, (input.targetDurationMinutes || 0) * 60);
+  const toleranceSec = Math.max(5, targetDurationSec * 0.1);
+  const minRequiredDurationSec = Math.max(0, targetDurationSec - toleranceSec);
+  const trackIdsByDurationDesc = [...design.tracks]
+    .sort((a, b) => (b.durationSec || 0) - (a.durationSec || 0))
+    .map((track) => track.trackId);
+  let effectiveMinimum = minimum;
+  if (targetDurationSec > 0) {
+    for (let count = minimum; count <= maximum; count++) {
+      const longestSubset = trackIdsByDurationDesc.slice(0, count);
+      if (
+        maxPossibleSubsetMedleyDurationSec(
+          design,
+          longestSubset,
+          targetDurationSec,
+        ) >= minRequiredDurationSec
+      ) {
+        effectiveMinimum = count;
+        break;
+      }
+    }
+  }
+  let rawJourneys = planGlobalTrackJourneys(design, {
     trackIds: poolIds,
-    minimumTracks: minimum,
+    minimumTracks: effectiveMinimum,
     maximumTracks: maximum,
-    targetDurationSec: input.targetDurationMinutes * 60,
+    targetDurationSec,
     trackPriorities: priorities,
     objectives: [...AI_BEST_MIX_DIRECTIONS],
     preferenceModel: design.preferenceModel,
     maximumJourneys: 12,
   });
+  if (!rawJourneys.length && effectiveMinimum > minimum) {
+    rawJourneys = planGlobalTrackJourneys(design, {
+      trackIds: poolIds,
+      minimumTracks: minimum,
+      maximumTracks: maximum,
+      targetDurationSec,
+      trackPriorities: priorities,
+      objectives: [...AI_BEST_MIX_DIRECTIONS],
+      preferenceModel: design.preferenceModel,
+      maximumJourneys: 12,
+    });
+  }
+  const durationCompatibleJourneys =
+    targetDurationSec > 0
+      ? rawJourneys.filter(
+          (journey) =>
+            maxPossibleSubsetMedleyDurationSec(
+              design,
+              journey.orderedTrackIds,
+              targetDurationSec,
+            ) >= minRequiredDurationSec,
+        )
+      : rawJourneys;
+  const journeys = durationCompatibleJourneys.length
+    ? durationCompatibleJourneys
+    : rawJourneys;
   return journeys.map((journey, index) => {
     const preferredIncluded = journey.orderedTrackIds.filter(
       (trackId) => priorities[trackId] === "prefer",

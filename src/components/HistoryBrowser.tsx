@@ -163,6 +163,20 @@ export default function HistoryBrowser({
       review.status !== "finalized" || review.final?.integrityVerified !== true,
   );
 
+  const discardReviewableSession = async (sessionId: string) => {
+    setReviewable((current) =>
+      current.filter((item) => item.sessionId !== sessionId),
+    );
+    await Promise.allSettled([
+      fetch(`/api/session/${encodeURIComponent(sessionId)}/discard`, {
+        method: "DELETE",
+      }),
+      fetch(`/api/checkpoint/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      }),
+    ]);
+  };
+
   const deleteEntry = async (entry: HistoryEntry) => {
     if (
       !window.confirm(
@@ -267,15 +281,24 @@ export default function HistoryBrowser({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenReviewable(review)}
-                    className="mt-4 min-h-11 rounded-xl bg-[var(--signal-creative)] px-4 text-sm font-bold text-[#17100a] hover:brightness-110"
-                  >
-                    {review.status === "finalizing"
-                      ? "Resume verification"
-                      : "Review preserved drafts"}
-                  </button>
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenReviewable(review)}
+                      className="min-h-11 rounded-xl bg-[var(--signal-creative)] px-4 text-sm font-bold text-[#17100a] hover:brightness-110"
+                    >
+                      {review.status === "finalizing"
+                        ? "Resume verification"
+                        : "Review preserved drafts"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void discardReviewableSession(review.sessionId)}
+                      className="min-h-11 rounded-xl border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
+                    >
+                      Discard
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>

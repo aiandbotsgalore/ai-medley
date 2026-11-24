@@ -1,8 +1,8 @@
 # CLAUDE.md
 
 AI Medley Architect is a local React/Express medley builder with deterministic
-FFmpeg rendering, atomic persistence, immutable candidates, OpenRouter-only
-Automatic mode, and separate Gemini/OpenRouter Manual Model support.
+FFmpeg rendering, atomic persistence, immutable candidates, OpenRouter audio
+review in Automatic mode, and separate Gemini/OpenRouter Manual Model support.
 
 Use `docs/current-operations.md` as the authoritative runtime contract and `docs/api-routes.md` as the checked Express route inventory. Files under `docs/plans/` are historical records.
 
@@ -24,10 +24,11 @@ Supported Node is `>=20 <27`. Production runs bundled ESM `dist/server.js` on `1
 
 ## Current behavior
 
-- Automatic Specialist Team v4 uses OpenRouter as its only cloud-provider route.
-  Gemini 3.1 Pro through OpenRouter performs constrained arrangement selection
-  and whole-mix audio review; Gemini 3.5 Flash through OpenRouter may review up
-  to three registered transition clips after rejection. Automatic mode never
+- Automatic Specialist Team v4 sends text-only steps through the configured
+  provider (CheaperInference by default) and audio listening reviews through
+  OpenRouter. Gemini 3.1 Pro performs whole-mix audio review and review of up to
+  three registered transition clips after rejection (Gemini 3.8 Flash is kept
+  only as a cheaper challenger). Automatic mode never
   calls Gemini Direct. It makes no context-brief or production/tool-execution
   provider request; local TypeScript and FFmpeg own execution.
 - Provider tool decisions expose one tool with `tool_choice: "required"` and

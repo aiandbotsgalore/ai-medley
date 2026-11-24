@@ -47,7 +47,8 @@ The server reads variables from the process environment and loads git-ignored `.
 
 | Variable | Behavior |
 |---|---|
-| `OPENROUTER_API_KEY` | Required server-managed credential for Automatic v4; also available to Manual Model mode. |
+| `OPENROUTER_API_KEY` | Required server-managed credential for Automatic v4 (when using OpenRouter); also available to Manual Model mode. |
+| `CHEAPER_INFERENCE_API_KEY` | Optional server-managed credential (`ci_live_...` or `ir_live_...`) for connecting to LLMs through the CheaperInference OpenAI-compatible gateway (`https://api.cheaperinference.com/v1`) in Automatic or Manual Model mode. |
 | `OPENROUTER_LIVE_TEST_MODEL` | Test-only override used by the isolated end-to-end test. It must end in `:free`; the test discovers a currently listed free OpenRouter model that accepts audio and tool calls, then sends it only a generated test MP3. Never set this for normal app use. |
 | `OPENROUTER_LIVE_STRUCTURED_TEST_MODEL` | Optional test-only override for the strict structured-output OpenRouter contract check. It must end in `:free`; normal app runs ignore it. |
 | `GEMINI_API_KEY` | Optional server-managed credential for the explicit Manual Gemini mode only. |
@@ -102,7 +103,11 @@ The remaining constrained provider decisions use the fixed roster:
 | Role | Primary model |
 |---|---|
 | Arrangement and whole-mix audio review | `google/gemini-3.1-pro-preview` via OpenRouter |
-| Targeted transition-clip review after a rejection | `google/gemini-3.5-flash` via OpenRouter |
+| Targeted transition-clip review after a rejection | `google/gemini-3.1-pro-preview` via OpenRouter (`google/gemini-3.8-flash` is only a cheaper challenger and is not used by default) |
+
+Listening reviews (whole mix and transition clips) always run through OpenRouter because CheaperInference cannot accept audio. The server sends a small in-memory mono 64 kbps MP3 listening copy (`src/server/reviewAudioEncoder.ts`) and never modifies the registered candidate file. A request naming any other provider is refused. Only the review model is fixed here; text-only Automatic steps follow the configured provider.
+
+The person may choose the song the medley starts with (`openingTrackId` in the design's user constraints). The server keeps it only when it names a selected track. The journey planner then starts every journey with it (and never leaves it out of an AI Best Mix pool), and arrangement validation rejects any plan whose first track differs. If no valid arrangement can start that way, the run stops with an explicit message instead of changing the choice.
 
 The whole-mix approval has no silent model fallback. Provider text requests are rejected before network access above 100 KiB or 24,000 estimated input tokens, with a 16,000-token regression target. OpenRouter text responses are explicitly limited to 8,192 tokens in both the client request and server proxy so the provider never reserves a model's much larger theoretical output window for a compact arrangement artifact. One bounded transport retry handles HTTP 429 or 503 and may honor at most 60 seconds of `Retry-After`.
 
@@ -116,7 +121,7 @@ an advisory warning. A resumed execution made under an older blending policy
 must rerun its preview before it can produce a new draft; already registered
 drafts remain immutable and reviewable.
 
-After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.5 Flash for a focused correction choice. Each new Automatic preview is fully decoded and registered with its transition identity, plan hash, actual timing, byte size, SHA-256, duration, render-policy version, measured attenuation, correction-policy version, and bounded local seam metrics. Only those verified clips and facts can enter targeted review. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
+After local technical checks pass, Automatic v4 sends the rendered candidate MP3—not original library audio—to OpenRouter for a whole-mix review. A rejected candidate may send at most three registered transition previews through OpenRouter to Gemini 3.1 Pro for a focused correction choice. Each new Automatic preview is fully decoded and registered with its transition identity, plan hash, actual timing, byte size, SHA-256, duration, render-policy version, measured attenuation, correction-policy version, and bounded local seam metrics. Only those verified clips and facts can enter targeted review. Audio is sent as base64 through OpenRouter's audio-input contract; no temporary Google Files API artifact is created. The original library tracks and all local candidate artifacts remain local and are never removed by this review step.
 
 Automatic v4 renders an initial candidate and requests one distinct,
 constrained arrangement option for side-by-side human comparison after it

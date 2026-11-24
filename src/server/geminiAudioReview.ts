@@ -11,13 +11,13 @@ import { CORRECTION_POLICY_VERSION } from "./correctionPolicy";
 export const AUTOMATIC_GEMINI_MODELS = {
   arrangement: "gemini-3.1-pro-preview",
   wholeMixReview: "gemini-3.1-pro-preview",
-  targetedReview: "gemini-3.5-flash",
+  targetedReview: "gemini-3.1-pro",
 } as const;
 
 export const AUTOMATIC_OPENROUTER_MODELS = {
   arrangement: "google/gemini-3.1-pro-preview",
   wholeMixReview: "google/gemini-3.1-pro-preview",
-  targetedReview: "google/gemini-3.5-flash",
+  targetedReview: "google/gemini-3.1-pro-preview",
 } as const;
 
 const ReviewIssue = z.string().trim().min(1).max(1_000);
@@ -99,6 +99,37 @@ export class GeminiAudioReviewError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "GeminiAudioReviewError";
+  }
+}
+
+export type OpenRouterAudioUsage = {
+  /** Audio tokens the provider says it received; null when not reported. */
+  audioTokens: number | null;
+  /** Cost in US dollars the provider reports for this request; null when not reported. */
+  costUsd: number | null;
+};
+
+export function readOpenRouterAudioUsage(response: unknown): OpenRouterAudioUsage {
+  const usage = (response as any)?.usage;
+  const audio = usage?.prompt_tokens_details?.audio_tokens;
+  const cost = usage?.cost;
+  return {
+    audioTokens: typeof audio === "number" && Number.isFinite(audio) ? audio : null,
+    costUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
+  };
+}
+
+/**
+ * A 200 response alone does not prove the provider heard anything. When the
+ * provider reports audio tokens and the count is zero, the audio never
+ * arrived, so the answer must not be treated as a listening review. A missing
+ * count is "unconfirmed", which is reported honestly but is not a failure.
+ */
+export function assertAudioReachedProvider(usage: OpenRouterAudioUsage) {
+  if (usage.audioTokens === 0) {
+    throw new OpenRouterAudioReviewError(
+      "OpenRouter reported that no audio reached the model, so this was not a listening review. The draft was kept for your own review.",
+    );
   }
 }
 
@@ -318,6 +349,7 @@ export type OpenRouterAudioReviewInput = Omit<
 > & {
   readAudio: (filePath: string) => Promise<Uint8Array>;
   request: (body: Record<string, unknown>) => Promise<unknown>;
+  includeAudio?: boolean;
 };
 
 function toOpenRouterAudioPart(bytes: Uint8Array) {
@@ -339,17 +371,20 @@ export async function reviewCandidateAudioWithOpenRouter(
     if (input.mode === "whole_mix" && !input.candidateFilePath) {
       throw new OpenRouterAudioReviewError("Whole-mix review requires the registered candidate audio.");
     }
+    const includeAudio = input.includeAudio !== false;
     const content: Array<Record<string, unknown>> = [
       { type: "text", text: buildAudioReviewPrompt(input) },
     ];
-    if (input.candidateFilePath) {
+    if (includeAudio && input.candidateFilePath) {
       content.push(toOpenRouterAudioPart(await input.readAudio(input.candidateFilePath)));
     }
-    for (const clip of input.transitionClips ?? []) {
-      content.push({ type: "text", text: `Transition clip for ${clip.transitionId}:` });
-      content.push(toOpenRouterAudioPart(await input.readAudio(clip.filePath)));
+    if (includeAudio) {
+      for (const clip of input.transitionClips ?? []) {
+        content.push({ type: "text", text: `Transition clip for ${clip.transitionId}:` });
+        content.push(toOpenRouterAudioPart(await input.readAudio(clip.filePath)));
+      }
     }
-    const response: any = await input.request({
+    const requestBody = {
       model: input.model,
       temperature: 0.1,
       messages: [{ role: "user", content }],
@@ -366,17 +401,38 @@ export async function reviewCandidateAudioWithOpenRouter(
       // endpoint-specific named-function forcing.
       tool_choice: "required",
       max_tokens: 2_000,
-    });
-    const call = response?.choices?.[0]?.message?.tool_calls?.find(
-      (item: any) => item?.function?.name === "submit_audio_review",
-    );
-    if (!call) throw new OpenRouterAudioReviewError("OpenRouter audio review returned no matching tool call.");
-    const raw = call.function?.arguments;
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-    return validateAudioReviewDecision(
-      GeminiAudioReviewDecisionSchema.parse(parsed),
-      input.transitions,
-    );
+    };
+    // The model occasionally answers without calling the tool. One automatic
+    // retry reuses the already-built request (no second encode). Transport and
+    // HTTP failures are thrown by input.request and are never retried here.
+    let lastEmptyAnswer: unknown;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const response: any = await input.request(requestBody);
+      const call = response?.choices?.[0]?.message?.tool_calls?.find(
+        (item: any) => item?.function?.name === "submit_audio_review",
+      );
+      const text = response?.choices?.[0]?.message?.content;
+      let parsed: GeminiAudioReviewDecision;
+      try {
+        if (call) {
+          const raw = call.function?.arguments;
+          parsed = GeminiAudioReviewDecisionSchema.parse(
+            typeof raw === "string" ? JSON.parse(raw) : raw,
+          );
+        } else if (typeof text === "string" && text.trim()) {
+          parsed = parseJsonResponse(text);
+        } else {
+          lastEmptyAnswer = new OpenRouterAudioReviewError("OpenRouter audio review returned no matching tool call.");
+          continue;
+        }
+      } catch (error) {
+        lastEmptyAnswer = error;
+        continue;
+      }
+      return validateAudioReviewDecision(parsed, input.transitions);
+    }
+    if (lastEmptyAnswer instanceof OpenRouterAudioReviewError) throw lastEmptyAnswer;
+    throw new OpenRouterAudioReviewError("OpenRouter audio review returned an invalid structured result.", { cause: lastEmptyAnswer });
   } catch (error) {
     if (error instanceof OpenRouterAudioReviewError) throw error;
     throw new OpenRouterAudioReviewError("OpenRouter audio review returned an invalid structured result.", { cause: error });

@@ -4,8 +4,14 @@ export type IdempotencyReplay<T> =
   | { replayed: true; result: T }
   | { replayed: false; result: T };
 
+export const MAX_IDEMPOTENCY_ENTRIES = 1_000;
+
 type Entry = { requestHash: string; result: unknown };
 const entries = new Map<string, Entry>();
+
+export function clearIdempotencyEntries() {
+  entries.clear();
+}
 
 export function stableHash(value: unknown) {
   const canonicalize = (input: any): any => {
@@ -29,9 +35,16 @@ export async function replayIdempotent<T>(input: {
   const existing = entries.get(mapKey);
   if (existing) {
     if (existing.requestHash !== requestHash) throw new Error("Idempotency key was reused with a different request");
+    // Re-insert to maintain LRU order
+    entries.delete(mapKey);
+    entries.set(mapKey, existing);
     return { replayed: true, result: structuredClone(existing.result) as T };
   }
   const result = await input.execute();
+  if (entries.size >= MAX_IDEMPOTENCY_ENTRIES) {
+    const oldestKey = entries.keys().next().value;
+    if (oldestKey) entries.delete(oldestKey);
+  }
   entries.set(mapKey, { requestHash, result: structuredClone(result) });
   return { replayed: false, result };
 }

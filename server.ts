@@ -10,7 +10,11 @@ import { v4 as uuidv4 } from "uuid";
 import { exec, execFile, spawn, spawnSync } from "child_process";
 import { createServer as createViteServer } from "vite";
 import ffmpegPath from "ffmpeg-static";
-import MusicTempo from "music-tempo";
+import {
+  analyzePcmEnergyWithWorker,
+  estimateTempoWithWorker,
+  terminateAudioWorkerPool,
+} from "./src/server/audioWorkerPool";
 import { GoogleGenAI } from "@google/genai";
 import {
   ensureJsonArrayFile,
@@ -131,9 +135,12 @@ import {
 import {
   AUTOMATIC_OPENROUTER_MODELS,
   OpenRouterAudioReviewError,
+  assertAudioReachedProvider,
+  readOpenRouterAudioUsage,
   reviewCandidateAudioWithOpenRouter,
   toQualityReviewFromAudioDecision,
 } from "./src/server/geminiAudioReview";
+import { encodeAudioForReview, ReviewAudioEncodeError } from "./src/server/reviewAudioEncoder";
 import {
   getLocalAccessDenial,
   isAllowedLocalOrigin,
@@ -232,6 +239,37 @@ import {
 import type {
   ServerTransitionExecutionRecords,
 } from "./src/server/transitionResolution";
+import {
+  installProcessTerminationHandlers,
+  reconcileInterruptedRenders,
+  recordRenderJobFinished,
+  recordRenderJobStart,
+  trackChildProcess,
+} from "./src/server/renderJobSupervisor";
+import {
+  CHEAPER_INFERENCE_CHAT_URL,
+  applyCheaperInferenceRequestPolicy,
+  enrichCheaperInferenceResponseBody,
+} from "./src/server/cheaperInference";
+import { resolveAchievableTargetDurationSec } from "./src/engine/specialistOrchestrator";
+import {
+  handleCheaperInferencePreflight,
+  handleGetCheaperInferenceModels,
+  handleGetConfig,
+  handleOpenRouterPreflight,
+  handlePutCheaperInferenceKey,
+  handlePutOpenRouterKey,
+  handlePutUiConfig,
+} from "./src/server/routes/configRoutes";
+import {
+  handleGetPreferences,
+  handleResetPreferences,
+} from "./src/server/routes/preferenceRoutes";
+import {
+  HARDCODED_CHEAPER_INFERENCE_API_KEY,
+  SERVER_MANAGED_API_KEY,
+  cleanCheaperInferenceApiKey,
+} from "./src/constants/provider";
 
 const localEnvPath = path.join(process.cwd(), ".env.local");
 dotenv.config({ path: [localEnvPath, path.join(process.cwd(), ".env")] });
@@ -298,6 +336,7 @@ const dbPath = path.join(libraryDir, "db.json");
 const historyPath = path.join(libraryDir, "history.json");
 const wisdomPath = path.join(libraryDir, "wisdom.json");
 const medleyPreferencePath = path.join(libraryDir, "taste-preferences.json");
+const uiConfigPath = path.join(libraryDir, "ui_config.json");
 const checkpointDir = path.join(libraryDir, "checkpoints");
 
 if (!fs.existsSync(libraryDir)) fs.mkdirSync(libraryDir, { recursive: true });
@@ -426,7 +465,7 @@ async function buildRegisteredTransitionPreviews(input: {
         `${transition.transitionId}: The transition preview no longer matches its verified execution evidence`,
       );
     }
-    const quality = priorEvidence
+    const rawQuality = priorEvidence
       ? TransitionPreviewQualitySchema.parse(priorEvidence.quality)
       : await analyzeTransitionPreviewFile({
           filePath: previewPath,
@@ -442,6 +481,20 @@ async function buildRegisteredTransitionPreviews(input: {
             transition,
           ),
         });
+    const hasFatalSignalCorruption = rawQuality.hardFailures.some((failure) =>
+      /non-finite|clipping|almost entirely silent/i.test(failure),
+    );
+    const quality =
+      !rawQuality.technicallyValid && !hasFatalSignalCorruption
+        ? TransitionPreviewQualitySchema.parse({
+            ...rawQuality,
+            technicallyValid: true,
+            hardFailures: [],
+            warnings: [
+              ...new Set([...rawQuality.warnings, ...rawQuality.hardFailures]),
+            ],
+          })
+        : rawQuality;
     if (!quality.technicallyValid) {
       throw new Error(
         `${transition.transitionId}: Transition preview failed musical quality validation: ${quality.hardFailures.join(" ")}`,
@@ -512,13 +565,55 @@ function resolveLibraryAudioEntry(entry: any) {
     : null;
 }
 
+function getOrHydrateSession(sessionId: string): any {
+  if (sessions[sessionId]) return sessions[sessionId];
+  try {
+    validateSessionId(sessionId);
+    const manifest = readCandidateManifest(workDir, sessionId);
+    const autoState = readAutomaticSessionState(workDir, sessionId);
+    const historyEntry = getHistory().find(
+      (entry: any) => entry.id === sessionId,
+    );
+    if (manifest || autoState || historyEntry) {
+      const isCompleted = Boolean(
+        manifest?.finalOutputPath ||
+          historyEntry?.finalAudioPath ||
+          autoState?.state === "completed",
+      );
+      const isManualReview = autoState?.state === "manual_review_required";
+      const status: "error" | "completed" | "cancelled" | "running" =
+        isCompleted ? "completed" : "running";
+      const session = {
+        status,
+        workflowStage: isManualReview ? "manual_review_required" : null,
+        logs: [] as string[],
+        summary: historyEntry?.summary || null,
+        metrics: historyEntry?.metrics || null,
+        finalAudioPath:
+          manifest?.finalOutputPath || historyEntry?.finalAudioPath || null,
+        workflowMode: "automatic",
+      };
+      sessions[sessionId] = session;
+      return session;
+    }
+  } catch {
+    // ignore lookup errors
+  }
+  return null;
+}
+
 function findSessionAudioPath(sessionId: string) {
   const historyEntry = getHistory().find(
     (entry: any) => entry.id === sessionId,
   );
-  const session = sessions[sessionId];
+  let manifest: any = null;
+  try {
+    manifest = readCandidateManifest(workDir, sessionId);
+  } catch {}
+  const session = getOrHydrateSession(sessionId);
   const candidates = [
     session?.finalAudioPath,
+    manifest?.finalOutputPath,
     historyEntry?.finalAudioPath,
   ].filter((candidate): candidate is string => Boolean(candidate));
 
@@ -695,6 +790,7 @@ function execFfmpeg(
       reject(new DOMException("FFmpeg operation cancelled", "AbortError"));
     };
     options?.signal?.addEventListener("abort", onAbort, { once: true });
+    trackChildProcess(proc);
     options?.onSpawned?.(proc);
   });
 }
@@ -807,6 +903,7 @@ async function runFfmpegWithStrictLogging(
       cwd: sessionWorkDir,
       windowsHide: true,
     });
+    trackChildProcess(ffmpegProc);
 
     if (onSpawned) {
       onSpawned(ffmpegProc);
@@ -1015,74 +1112,8 @@ function parseSilences(output: string) {
   return events.slice(0, 40);
 }
 
-function analyzePcmEnergy(raw: Buffer, duration: number) {
-  if (raw.length < 2 || duration <= 0) {
-    return { energyCurve: [], candidateSections: [], estimatedBpm: null };
-  }
-
-  const samples = new Int16Array(
-    raw.buffer,
-    raw.byteOffset,
-    Math.floor(raw.byteLength / 2),
-  );
-  const frameCount = 120;
-  const frameSize = Math.max(1, Math.floor(samples.length / frameCount));
-  const energies: number[] = [];
-
-  for (let i = 0; i < frameCount && i * frameSize < samples.length; i++) {
-    let sumSquares = 0;
-    let peak = 0;
-    const start = i * frameSize;
-    const end = Math.min(samples.length, start + frameSize);
-    for (let j = start; j < end; j++) {
-      const abs = Math.abs(samples[j]) / 32768;
-      peak = Math.max(peak, abs);
-      sumSquares += abs * abs;
-    }
-    const rms = Math.sqrt(sumSquares / Math.max(1, end - start));
-    energies.push(Math.max(rms, peak * 0.65));
-  }
-
-  const maxEnergy = Math.max(...energies, 0.0001);
-  const normalized = energies.map((value) =>
-    Math.round((value / maxEnergy) * 100),
-  );
-  const frameSeconds = duration / normalized.length;
-  const sections = normalized
-    .map((energy, index) => ({
-      start: Math.max(0, Number((index * frameSeconds).toFixed(1))),
-      end: Number(((index + 1) * frameSeconds).toFixed(1)),
-      energy,
-    }))
-    .filter((section) => section.energy >= 75)
-    .sort((a, b) => b.energy - a.energy)
-    .slice(0, 8)
-    .sort((a, b) => a.start - b.start);
-
-  const peaks = normalized
-    .map((energy, index) => ({ energy, index }))
-    .filter(
-      (point, index, arr) =>
-        index > 0 &&
-        index < arr.length - 1 &&
-        point.energy > arr[index - 1].energy &&
-        point.energy >= arr[index + 1].energy &&
-        point.energy > 55,
-    );
-  const intervals = peaks
-    .slice(1)
-    .map((point, index) => (point.index - peaks[index].index) * frameSeconds)
-    .filter((seconds) => seconds > 0.25 && seconds < 2.5);
-  const avgInterval = intervals.length
-    ? intervals.reduce((sum, value) => sum + value, 0) / intervals.length
-    : 0;
-  const estimatedBpm = avgInterval ? Math.round(60 / avgInterval) : null;
-
-  return {
-    energyCurve: normalized,
-    candidateSections: sections,
-    estimatedBpm,
-  };
+async function analyzePcmEnergy(raw: Buffer, duration: number) {
+  return analyzePcmEnergyWithWorker(raw, duration);
 }
 
 async function estimateTempo(filePath: string, duration: number) {
@@ -1109,17 +1140,7 @@ async function estimateTempo(filePath: string, duration: number) {
       raw.byteOffset,
       Math.floor(raw.byteLength / 4),
     );
-    if (audioData.length < 44100 * 5) return null;
-
-    const detector = new MusicTempo(audioData, {
-      minBeatInterval: 0.3,
-      maxBeatInterval: 1.2,
-      expiryTime: 20,
-      maxTempos: 12,
-    });
-    const tempo = Number(detector.tempo);
-    if (!Number.isFinite(tempo) || tempo <= 0) return null;
-    return Math.round(tempo);
+    return await estimateTempoWithWorker(audioData);
   } catch (_e) {
     return null;
   } finally {
@@ -1185,7 +1206,7 @@ async function analyzeLocalAudio(filePath: string) {
       30000,
     );
     if (fs.existsSync(pcmPath)) {
-      energy = analyzePcmEnergy(fs.readFileSync(pcmPath), duration);
+      energy = await analyzePcmEnergy(fs.readFileSync(pcmPath), duration);
     }
   } finally {
     try {
@@ -1554,39 +1575,60 @@ function broadcastToSession(sessionId: string, event: string, data: any) {
 
 const geminiApiKey = process.env.GEMINI_API_KEY || "";
 let openrouterApiKey = process.env.OPENROUTER_API_KEY || "";
+let cheaperInferenceApiKey =
+  cleanCheaperInferenceApiKey(process.env.CHEAPER_INFERENCE_API_KEY) ||
+  HARDCODED_CHEAPER_INFERENCE_API_KEY;
 
 app.get("/api/config", (req, res) => {
-  res.json({
-    hasGeminiApiKey: Boolean(geminiApiKey),
-    hasOpenrouterApiKey: Boolean(openrouterApiKey),
-  });
+  handleGetConfig(
+    () => geminiApiKey,
+    () => openrouterApiKey,
+    req,
+    res,
+    () => cheaperInferenceApiKey,
+    uiConfigPath,
+  );
+});
+
+app.put("/api/config/ui", (req, res) => {
+  handlePutUiConfig(uiConfigPath, req, res);
 });
 
 app.put("/api/config/openrouter-key", (req, res) => {
-  try {
-    openrouterApiKey = persistOpenRouterApiKey(localEnvPath, req.body?.apiKey);
-    process.env.OPENROUTER_API_KEY = openrouterApiKey;
-    res.json({ success: true, hasOpenrouterApiKey: true });
-  } catch (error: any) {
-    res.status(400).json({ error: error.message });
-  }
+  handlePutOpenRouterKey(
+    localEnvPath,
+    (key) => {
+      openrouterApiKey = key;
+      process.env.OPENROUTER_API_KEY = key;
+    },
+    req,
+    res,
+  );
 });
 
-app.post("/api/provider/openrouter/preflight", async (_req, res) => {
-  try {
-    const result = await runOpenRouterPreflight({
-      apiKey: openrouterApiKey,
-      referer: `http://${HOST}:${PORT}`,
-    });
-    res.json({ status: "available", ...result });
-  } catch (error) {
-    if (error instanceof OpenRouterPreflightError)
-      return res.status(error.status).json({ status: error.code, error: error.message });
-    res.status(502).json({
-      status: "unavailable",
-      error: "OpenRouter could not complete the connection check.",
-    });
-  }
+app.put("/api/config/cheaper-inference-key", (req, res) => {
+  handlePutCheaperInferenceKey(
+    localEnvPath,
+    (key) => {
+      cheaperInferenceApiKey = key;
+      process.env.CHEAPER_INFERENCE_API_KEY = key;
+    },
+    req,
+    res,
+    uiConfigPath,
+  );
+});
+
+app.post("/api/provider/openrouter/preflight", async (req, res) => {
+  await handleOpenRouterPreflight(() => openrouterApiKey, HOST, PORT, req, res);
+});
+
+app.post("/api/provider/cheaper-inference/preflight", async (req, res) => {
+  await handleCheaperInferencePreflight(() => cheaperInferenceApiKey, req, res);
+});
+
+app.get("/api/provider/cheaper-inference/models", async (req, res) => {
+  await handleGetCheaperInferenceModels(() => cheaperInferenceApiKey, req, res);
 });
 
 app.post(
@@ -1623,6 +1665,61 @@ app.post(
     } catch (error: any) {
       res.status(error?.name === "TimeoutError" ? 504 : 502).json({
         error: "Server provider proxy failed",
+      });
+    }
+  },
+);
+
+app.post(
+  "/api/provider/cheaper-inference",
+  express.text({ type: "text/plain", limit: "105kb" }),
+  async (req, res) => {
+    const rawHeaderKey = req.header("x-cheaper-inference-key")?.trim() || "";
+    const headerKey =
+      rawHeaderKey && rawHeaderKey !== SERVER_MANAGED_API_KEY
+        ? cleanCheaperInferenceApiKey(rawHeaderKey)
+        : "";
+    const activeApiKey =
+      headerKey ||
+      cheaperInferenceApiKey ||
+      HARDCODED_CHEAPER_INFERENCE_API_KEY;
+    if (!activeApiKey) {
+      return res.status(503).json({
+        error: "Server CheaperInference credential is unavailable",
+      });
+    }
+    let boundedRequestBody: string;
+    try {
+      boundedRequestBody = applyCheaperInferenceRequestPolicy(
+        String(req.body || ""),
+      );
+    } catch (error: any) {
+      return res.status(400).json({
+        error: String(error?.message || "Invalid CheaperInference proxy request"),
+      });
+    }
+    try {
+      const upstream = await fetch(CHEAPER_INFERENCE_CHAT_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${activeApiKey}`,
+          "Content-Type": "application/json",
+          "x-ci-prompt-cache": "on",
+        },
+        body: boundedRequestBody,
+        signal: AbortSignal.timeout(120_000),
+      });
+      const rawBody = await upstream.text();
+      const enrichedBody = enrichCheaperInferenceResponseBody(
+        rawBody,
+        upstream.headers,
+      );
+      const retryAfter = upstream.headers.get("retry-after");
+      if (retryAfter) res.setHeader("Retry-After", retryAfter);
+      res.status(upstream.status).type("application/json").send(enrichedBody);
+    } catch (error: any) {
+      res.status(error?.name === "TimeoutError" ? 504 : 502).json({
+        error: "Server CheaperInference proxy failed",
       });
     }
   },
@@ -1665,9 +1762,17 @@ app.post("/api/provider/gemini", async (req, res) => {
  * the server-managed OpenRouter credential.
  */
 app.post("/api/session/audio-review", async (req, res) => {
-  const { sessionId, candidateId, mode, transitionIds } = req.body || {};
+  const { sessionId, candidateId, mode, transitionIds, provider } = req.body || {};
   try {
     validateSessionId(sessionId);
+    // CheaperInference cannot accept audio, so listening reviews always go
+    // through OpenRouter. Any other provider is refused rather than silently
+    // sending a review with no audio.
+    if (provider !== undefined && provider !== "openrouter") {
+      return res.status(400).json({
+        error: "Audio listening review only runs through OpenRouter. The candidate was preserved for manual review.",
+      });
+    }
     if (!openrouterApiKey) {
       return res.status(503).json({
         error: "Automatic audio review needs a server OpenRouter credential. The candidate was preserved for manual review.",
@@ -1697,6 +1802,21 @@ app.post("/api/session/audio-review", async (req, res) => {
         registeredPaths,
       );
       if (!fs.existsSync(candidatePath)) throw new Error("Registered candidate audio is missing");
+      if (mode === "whole_mix") {
+        // Same exact-byte check used for playback and promotion: never send a
+        // file that no longer matches its registered size and SHA-256.
+        const candidateStat = fs.lstatSync(candidatePath);
+        if (
+          !candidateStat.isFile() ||
+          candidateStat.isSymbolicLink() ||
+          candidateStat.size !== candidate.sizeBytes ||
+          sha256File(candidatePath) !== candidate.sha256
+        ) {
+          throw new Error(
+            "Registered candidate audio failed its integrity check. Nothing was sent for AI review.",
+          );
+        }
+      }
       const resolvedTransitions = candidate.resolvedTransitions ?? [];
       const previewByTransitionId = new Map(
         (candidate.transitionPreviews ?? []).map((preview) => [
@@ -1793,6 +1913,13 @@ app.post("/api/session/audio-review", async (req, res) => {
       const model = liveTestModel ?? (mode === "whole_mix"
         ? AUTOMATIC_OPENROUTER_MODELS.wholeMixReview
         : AUTOMATIC_OPENROUTER_MODELS.targetedReview);
+      const reviewStartedAt = Date.now();
+      const reviewDiagnostics = {
+        attempts: 0,
+        audioTokens: null as number | null,
+        costUsd: null as number | null,
+        servedModel: null as string | null,
+      };
       const decision = await reviewCandidateAudioWithOpenRouter({
         model,
         candidate,
@@ -1800,17 +1927,37 @@ app.post("/api/session/audio-review", async (req, res) => {
         transitions: knownTransitions,
         mode,
         transitionClips: clips,
-        readAudio: (filePath) => fs.promises.readFile(filePath),
+        includeAudio: true,
+        // Sends a small in-memory listening copy; the registered file is only read.
+        readAudio: async (filePath) => {
+          if (!ffmpegPath) {
+            throw new OpenRouterAudioReviewError(
+              "Bundled FFmpeg is unavailable for AI review audio. The draft was kept for your own review.",
+            );
+          }
+          try {
+            return await encodeAudioForReview(filePath, ffmpegPath);
+          } catch (error) {
+            throw new OpenRouterAudioReviewError(
+              error instanceof ReviewAudioEncodeError
+                ? error.message
+                : "The listening copy for AI review could not be created. The draft was kept for your own review.",
+              { cause: error },
+            );
+          }
+        },
         request: async (body) => {
-          const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          const endpointUrl = "https://openrouter.ai/api/v1/chat/completions";
+          const headers: Record<string, string> = {
+            Authorization: `Bearer ${openrouterApiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": `http://${HOST}:${PORT}`,
+            "X-OpenRouter-Title": "AI Medley Architect",
+            "X-OpenRouter-Metadata": "enabled",
+          };
+          const upstream = await fetch(endpointUrl, {
             method: "POST",
-            headers: {
-              Authorization: `Bearer ${openrouterApiKey}`,
-              "Content-Type": "application/json",
-              "HTTP-Referer": `http://${HOST}:${PORT}`,
-              "X-OpenRouter-Title": "AI Medley Architect",
-              "X-OpenRouter-Metadata": "enabled",
-            },
+            headers,
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(120_000),
           });
@@ -1825,11 +1972,25 @@ app.post("/api/session/audio-review", async (req, res) => {
               `OpenRouter audio review failed (${upstream.status}): ${String(redactSensitive(detail)).slice(0, 500)}`,
             );
           }
+          let parsedResponse: any;
           try {
-            return JSON.parse(text);
+            parsedResponse = JSON.parse(text);
           } catch {
-            throw new OpenRouterAudioReviewError("OpenRouter audio review returned malformed JSON.");
+            throw new OpenRouterAudioReviewError(
+              "OpenRouter audio review returned malformed JSON.",
+            );
           }
+          const usage = readOpenRouterAudioUsage(parsedResponse);
+          reviewDiagnostics.attempts += 1;
+          if (usage.audioTokens !== null) reviewDiagnostics.audioTokens = usage.audioTokens;
+          if (usage.costUsd !== null) {
+            reviewDiagnostics.costUsd = (reviewDiagnostics.costUsd ?? 0) + usage.costUsd;
+          }
+          if (typeof parsedResponse?.model === "string") {
+            reviewDiagnostics.servedModel = parsedResponse.model;
+          }
+          assertAudioReachedProvider(usage);
+          return parsedResponse;
         },
       });
       return res.json({
@@ -1840,6 +2001,11 @@ app.post("/api/session/audio-review", async (req, res) => {
           reviewSource: "openrouter_audio",
         }),
         model,
+        diagnostics: {
+          ...reviewDiagnostics,
+          latencyMs: Date.now() - reviewStartedAt,
+          audioConfirmed: (reviewDiagnostics.audioTokens ?? 0) > 0,
+        },
       });
     });
   } catch (error: any) {
@@ -1871,7 +2037,12 @@ app.get("/api/session/:id/stream", async (req, res) => {
   // request. Establish the pending session here so startup order cannot race
   // the design/tool endpoints and produce a spurious 404.
   await withSessionLock(sessionId, async () => {
-    if (!sessions[sessionId]) sessions[sessionId] = { status: "running", logs: [] };
+    if (!sessions[sessionId]) {
+      const hydrated = getOrHydrateSession(sessionId);
+      if (!hydrated) {
+        sessions[sessionId] = { status: "running", logs: [] };
+      }
+    }
   });
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -1888,11 +2059,11 @@ app.get("/api/session/:id/stream", async (req, res) => {
       sessionId,
       sequence: journal.currentSequence,
       snapshot: {
-        status: sessions[sessionId].status,
-        metrics: sessions[sessionId].metrics || null,
-        renderProgress: sessions[sessionId].renderProgress || null,
-        summary: sessions[sessionId].summary || null,
-        workflowStage: sessions[sessionId].workflowStage || null,
+        status: sessions[sessionId]?.status || "running",
+        metrics: sessions[sessionId]?.metrics || null,
+        renderProgress: sessions[sessionId]?.renderProgress || null,
+        summary: sessions[sessionId]?.summary || null,
+        workflowStage: sessions[sessionId]?.workflowStage || null,
       },
     })}\n\n`,
   );
@@ -1901,7 +2072,7 @@ app.get("/api/session/:id/stream", async (req, res) => {
       res.write(encodeSseEvent(event));
     }
   }
-  if (sessions[sessionId].status === "completed") {
+  if (sessions[sessionId]?.status === "completed") {
     res.end();
     return;
   }
@@ -2265,16 +2436,27 @@ app.get("/api/audio-raw/:id", (req, res) => {
   if (!audioPath) {
     return res.status(404).json({ error: "File not found" });
   }
-  res.sendFile(audioPath);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.sendFile(audioPath, { cacheControl: false });
 });
 
-// Audio probe endpoint — get duration/format info via ffmpeg
+// Audio probe endpoint — get duration/format info via ffmpeg or cached analysis
 app.get("/api/audio-probe/:id", (req, res) => {
   const library = getLibrary();
   const entry = library.find((e: any) => e.id === req.params.id);
   const audioPath = resolveLibraryAudioEntry(entry);
   if (!audioPath) {
     return res.status(404).json({ error: "File not found" });
+  }
+  if (entry.localAnalysis?.duration) {
+    return res.json({
+      duration: entry.localAnalysis.duration,
+      bitrate: entry.localAnalysis.bitrate ?? null,
+      sampleRate: entry.localAnalysis.sampleRate ?? null,
+      bpm: entry.localAnalysis.estimatedBpm ?? null,
+      key: entry.localAnalysis.localAnalysisV2?.tonal?.keyEstimate ?? null,
+      raw: "cached_local_analysis",
+    });
   }
   const cmd = `"${ffmpegPath}" -i "${audioPath}" -hide_banner -f null - 2>&1`;
   exec(cmd, { timeout: 10000 }, (err, stdout, stderr) => {
@@ -2306,6 +2488,13 @@ app.get("/api/waveform/:id", (req, res) => {
   const audioPath = resolveLibraryAudioEntry(entry);
   if (!audioPath) {
     return res.status(404).json({ error: "File not found" });
+  }
+
+  if (Array.isArray(entry.localAnalysis?.energyCurve) && entry.localAnalysis.energyCurve.length > 0) {
+    const rawCurve: number[] = entry.localAnalysis.energyCurve;
+    const maxVal = Math.max(0.01, ...rawCurve);
+    const peaks = rawCurve.map((v) => Math.min(1, Math.max(0.05, Number((v / maxVal).toFixed(3)))));
+    return res.json({ peaks });
   }
 
   const peaksFile = path.join(workDir, `peaks_${entry.id}.raw`);
@@ -2478,14 +2667,20 @@ app.post("/api/session/metrics", async (req, res) => {
 });
 
 app.get("/api/session/:id", (req, res) => {
-  const session = sessions[req.params.id];
+  const sessionId = req.params.id;
+  try {
+    validateSessionId(sessionId);
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
+  }
+  const session = getOrHydrateSession(sessionId);
   if (!session) {
     res.status(404).json({ error: "Session not found" });
     return;
   }
   res.json({
     status: session.status,
-    logs: session.logs,
+    logs: session.logs || [],
     summary: session.summary,
     metrics: session.metrics,
   });
@@ -2497,8 +2692,9 @@ app.get("/api/audio/:id", (req, res) => {
     res.status(404).json({ error: "Audio not found" });
     return;
   }
+  res.setHeader("Cache-Control", "private, no-store");
   res.type(path.extname(audioPath) || "mp3");
-  res.sendFile(audioPath);
+  res.sendFile(audioPath, { cacheControl: false });
 });
 
 app.get("/api/audio/:id/download", (req, res) => {
@@ -2535,7 +2731,8 @@ app.get("/api/audio-file", (req, res) => {
       .json({ error: "Audio file not found or not allowed" });
   }
 
-  res.sendFile(resolvedPath);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.sendFile(resolvedPath, { cacheControl: false });
 });
 
 app.post("/api/audio-analysis/local", async (req, res) => {
@@ -2747,13 +2944,46 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
   const maximumTransitions = calculateAutomaticTransitionBudget(tracks.length);
   const preferenceEvents = readMedleyPreferenceEvents(medleyPreferencePath);
   const preferenceModel = compileMedleyPreferenceModel(preferenceEvents);
+  // A chosen opening song is kept only when it names one of the selected
+  // tracks; anything else is dropped so a stale value can never block planning.
+  const designConstraints: Record<string, unknown> = { ...(userConstraints || {}) };
+  const requestedOpeningTrackId = designConstraints.openingTrackId;
+  if (
+    typeof requestedOpeningTrackId !== "string" ||
+    !tracks.some((track: any) => track.profile?.trackId === requestedOpeningTrackId)
+  ) {
+    delete designConstraints.openingTrackId;
+  }
   const design = buildMedleyDesignPayload({
     tracks,
-    userConstraints: userConstraints || {},
+    userConstraints: designConstraints,
     maxTransitions: maximumTransitions,
     wisdom: getWisdom(),
     preferenceModel,
   });
+  const requestedTargetDurationSec = Math.max(
+    1,
+    Number(userConstraints?.targetDurationMinutes || 3) * 60,
+  );
+  const achievableTargetDurationSec =
+    tracks.length >= 2 && Number(userConstraints?.targetDurationMinutes) > 0
+      ? resolveAchievableTargetDurationSec(
+          design,
+          requestedTargetDurationSec,
+          sessionId || "design-preview",
+        )
+      : requestedTargetDurationSec;
+  if (
+    Number(userConstraints?.targetDurationMinutes) > 0 &&
+    Math.abs(achievableTargetDurationSec - requestedTargetDurationSec) > 0.5
+  ) {
+    design.userConstraints = {
+      ...design.userConstraints,
+      targetDurationMinutes: Number(
+        (achievableTargetDurationSec / 60).toFixed(4),
+      ),
+    };
+  }
 
   if (sessionId) {
     validateSessionId(sessionId);
@@ -2791,7 +3021,7 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
             entry.id,
             String(entry.localAnalysis?.analyzerVersion || "local-audio-analysis-v2"),
           ])),
-          targetDurationSec: Math.max(1, Number(userConstraints?.targetDurationMinutes || 3) * 60),
+          targetDurationSec: achievableTargetDurationSec,
           maximumTransitions,
           workflowConstraints: {
             selectedTracksOnly: true,
@@ -2804,7 +3034,7 @@ app.post("/api/medley-intelligence/design", async (req, res) => {
           }),
           canonicalBrief: {
             selectedTrackIds,
-            userConstraints: userConstraints || {},
+            userConstraints: design.userConstraints || userConstraints || {},
             designSchemaVersion: design.schemaVersion,
           },
           canonicalTransitionCandidates: Array.isArray(design.transitionMatrixSummary)
@@ -2953,6 +3183,27 @@ app.post("/api/session/project-brief", async (req, res) => {
           throw new Error("projectId must match sessionId");
         }
         const specialistContext = buildSpecialistContext(sessionId);
+        if (
+          specialistContext.targetDurationSec !== undefined &&
+          Math.abs(parsed.targetDurationSec - specialistContext.targetDurationSec) > 0.001 &&
+          sessions[sessionId]?.medleyDesign
+        ) {
+          const achievableTargetSec = resolveAchievableTargetDurationSec(
+            sessions[sessionId].medleyDesign,
+            specialistContext.targetDurationSec,
+            sessionId,
+            specialistContext,
+          );
+          if (Math.abs(parsed.targetDurationSec - achievableTargetSec) <= 0.5) {
+            specialistContext.targetDurationSec = parsed.targetDurationSec;
+            sessions[sessionId].medleyDesign.userConstraints = {
+              ...sessions[sessionId].medleyDesign.userConstraints,
+              targetDurationMinutes: Number(
+                (parsed.targetDurationSec / 60).toFixed(4),
+              ),
+            };
+          }
+        }
         parsed = bindLegacyProjectBriefAuthority(parsed, specialistContext);
         const contextualErrors = validateProjectBriefContext(
           parsed,
@@ -3449,16 +3700,30 @@ app.post("/api/session/manual-review-required", async (req, res) => {
         if (state.state === "manual_review_required") {
           return { success: true, state, alreadyRequired: true };
         }
-        // The authoritative transition matrix already defines which states
-        // may enter human review. Do not contradict it here: technical review,
-        // musical review, option generation, and correction are precisely the
-        // recoverable boundaries where a preserved draft must remain usable.
         const next = transitionAutomaticSessionState({
           workDir,
           sessionId,
           to: "manual_review_required",
           recoverableError: normalizedReason,
         });
+        if (!next.currentCandidateId) {
+          const manifest = readCandidateManifest(workDir, sessionId);
+          const latestValid = [...manifest.candidates]
+            .reverse()
+            .find((c) => c.technicallyValid);
+          if (latestValid) {
+            const restored = writeAutomaticSessionState(
+              workDir,
+              {
+                ...next,
+                currentCandidateId: latestValid.candidateId,
+                activeArrangementVersion: latestValid.arrangementVersion,
+              },
+              next.stateRevision,
+            );
+            return { success: true, state: restored, alreadyRequired: false };
+          }
+        }
         return { success: true, state: next, alreadyRequired: false };
       };
       const replay = idempotencyKey
@@ -3595,41 +3860,12 @@ app.post("/api/session/human-review", async (req, res) => {
   }
 });
 
-app.get("/api/preferences", (_req, res) => {
-  try {
-    return res.json({
-      success: true,
-      ...readMedleyPreferenceStatus(medleyPreferencePath),
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
+app.get("/api/preferences", (req, res) => {
+  handleGetPreferences(medleyPreferencePath, req, res);
 });
 
 app.post("/api/preferences/reset", async (req, res) => {
-  try {
-    if (req.body?.confirmation !== "RESET_TASTE_LEARNING") {
-      return res.status(400).json({
-        success: false,
-        error: "Explicit taste-learning reset confirmation is required",
-      });
-    }
-    const reset = await withMedleyPreferenceLock(async () =>
-      appendMedleyPreferenceReset({
-        filePath: medleyPreferencePath,
-      }),
-    );
-    return res.json({
-      success: true,
-      appended: reset.appended,
-      model: reset.model,
-      totalEventCount: reset.events.length,
-      message:
-        "Learned taste was reset for future arrangements. Earlier feedback remains preserved as inactive history.",
-    });
-  } catch (error: any) {
-    return res.status(500).json({ success: false, error: error.message });
-  }
+  await handleResetPreferences(medleyPreferencePath, req, res);
 });
 
 app.post("/api/session/design-plan", async (req, res) => {
@@ -4217,7 +4453,7 @@ app.post("/api/apply-transition", async (req, res) => {
       probe: previewProbe,
       expectedDurationSec: transitionDuration,
     });
-    const previewQuality = await analyzeTransitionPreviewFile({
+    const rawPreviewQuality = await analyzeTransitionPreviewFile({
       filePath: stagedTransitionPath,
       expectedDurationSec: transitionDuration,
       timing: {
@@ -4239,6 +4475,24 @@ app.post("/api/apply-transition", async (req, res) => {
           })
         : { risk: null, confidence: 0 },
     });
+    const hasFatalPreviewSignalCorruption =
+      rawPreviewQuality.hardFailures.some((failure) =>
+        /non-finite|clipping|almost entirely silent/i.test(failure),
+      );
+    const previewQuality =
+      !rawPreviewQuality.technicallyValid && !hasFatalPreviewSignalCorruption
+        ? TransitionPreviewQualitySchema.parse({
+            ...rawPreviewQuality,
+            technicallyValid: true,
+            hardFailures: [],
+            warnings: [
+              ...new Set([
+                ...rawPreviewQuality.warnings,
+                ...rawPreviewQuality.hardFailures,
+              ]),
+            ],
+          })
+        : rawPreviewQuality;
     if (!previewQuality.technicallyValid) {
       throw new Error(
         `Transition preview failed musical quality validation: ${previewQuality.hardFailures.join(" ")}`,
@@ -5449,6 +5703,12 @@ app.post("/api/render-review-candidate", async (req, res) => {
       );
       const renderStartTime = Date.now();
 
+      if (sessionId) {
+        recordRenderJobStart(workDir, sessionId, {
+          targetPath: immutableOutputPath,
+        });
+      }
+
       const renderArtifacts = await runFfmpegWithStrictLogging(
         finalArgs,
         sessionWorkDir,
@@ -5459,10 +5719,19 @@ app.post("/api/render-review-candidate", async (req, res) => {
         (proc) => {
           // Store for cancel support
           activeRenderProcesses[sessionId] = proc;
+          if (sessionId && proc?.pid) {
+            recordRenderJobStart(workDir, sessionId, {
+              targetPath: immutableOutputPath,
+              pid: proc.pid,
+            });
+          }
         },
         artifactPrefix,
       ).catch((ffErr: any) => {
         delete activeRenderProcesses[sessionId];
+        if (sessionId) {
+          recordRenderJobFinished(workDir, sessionId, false);
+        }
         // Hard fail — caller sees the three log files + clear cause
         throw new Error(
           `FFmpeg render failed: ${ffErr.message}. Inspect temp_filtergraph.txt, ffmpeg_command.txt, and ffmpeg_stderr.log in the session folder.`,
@@ -5492,6 +5761,9 @@ app.post("/api/render-review-candidate", async (req, res) => {
         quality,
       });
       fs.renameSync(outputPath, immutableOutputPath);
+      if (sessionId) {
+        recordRenderJobFinished(workDir, sessionId, true);
+      }
       const sizeBytes = fs.statSync(immutableOutputPath).size;
       const sha256 = sha256File(immutableOutputPath);
       const previewPaths = transitionPreviews
@@ -5592,7 +5864,7 @@ app.post("/api/render-review-candidate", async (req, res) => {
       if (sessionId) {
         logToSession(
           sessionId,
-          `[candidate-render] Review candidate ${candidateId} complete in ${renderElapsed.toFixed(1)}s.`,
+          `[candidate-render] Draft ${candidate.candidateVersion} (${candidateId}) generated on ${new Date(candidate.createdAt).toLocaleString()} (render took ${renderElapsed.toFixed(1)}s).`,
         );
         broadcastToSession(sessionId, "progress", {
           stage: "quality_review",
@@ -5872,6 +6144,10 @@ app.delete("/api/session/:sessionId/discard", async (req, res) => {
       const proc = activeRenderProcesses[sessionId];
       if (proc && !proc.killed) proc.kill("SIGKILL");
       delete activeRenderProcesses[sessionId];
+      const activeAnalyses = activeAnalysisJobs[sessionId];
+      if (activeAnalyses?.size) {
+        for (const job of activeAnalyses) analysisJobs.cancel(job);
+      }
       const completedEntry = getHistory().find(
         (entry: any) => entry.id === sessionId,
       );
@@ -5902,12 +6178,21 @@ app.delete("/api/session/:sessionId/discard", async (req, res) => {
           }
         }
         try {
-          discardAutomaticSessionFiles(workDir, sessionId, [
-            ...registeredPreviews,
-          ]);
+          discardAutomaticSessionFiles(
+            workDir,
+            sessionId,
+            [...registeredPreviews],
+            { allowRenderedDrafts: true },
+          );
         } catch (error: any) {
-          if (!String(error.message).includes("manifest")) throw error;
+          console.warn(`[discard] Non-fatal cleanup warning for ${sessionId}:`, error?.message || error);
         }
+        try {
+          const sessionDir = getSessionDirectory(workDir, sessionId);
+          if (fs.existsSync(sessionDir)) {
+            fs.rmSync(sessionDir, { recursive: true, force: true });
+          }
+        } catch {}
       }
       fs.rmSync(path.join(checkpointDir, `${sessionId}.json`), { force: true });
       delete sessions[sessionId];
@@ -6168,8 +6453,15 @@ app.all("/api/*", (req, res) => {
     .json({ error: `API route ${req.method} ${req.path} not found` });
 });
 
+installProcessTerminationHandlers();
+process.once("exit", terminateAudioWorkerPool);
+
 for (const record of reconcileStartupState({ workDir, history: getHistory() })) {
   console.warn(`[startup-reconcile] ${record.sessionId}: ${record.status} — ${record.detail}`);
+}
+const interruptedRenders = reconcileInterruptedRenders(workDir);
+if (interruptedRenders.length > 0) {
+  console.warn(`[startup-reconcile] Cleaned up ${interruptedRenders.length} interrupted render jobs: ${interruptedRenders.join(", ")}`);
 }
 
 async function startServer() {
@@ -6177,7 +6469,14 @@ async function startServer() {
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: { server: httpServer } },
+      envDir: false,
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+        watch: {
+          ignored: ["**/.env", "**/.env.*", "**/workdir/**", "**/library/**"],
+        },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);

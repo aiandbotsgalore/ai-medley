@@ -5,6 +5,7 @@ import type { MedleyDesignPayload } from "./medleyIntelligence";
 import { createProviderSession } from "./providers";
 import type { ProviderRequestAudit } from "./providerRequest";
 import {
+  getRequestedOpeningTrackId,
   isArrangementDistinctFromHistory,
   measureArrangementDistance,
   minimumArrangementDistanceFromHistory,
@@ -133,19 +134,56 @@ type StructuredRequestOptions<T> = {
 };
 
 type AutomaticProviderAttempt = {
-  provider: "openrouter";
+  provider: "openrouter" | "cheaper-inference";
   model: string;
 };
 
 /**
- * Automatic v4 routes its musical decisions through OpenRouter only. Local
- * audio analysis remains local; no Automatic request reaches Gemini Direct.
+ * Automatic v4 routes its musical decisions through OpenRouter or
+ * CheaperInference (`https://api.cheaperinference.com/v1`). Local audio
+ * analysis remains local; no Automatic request reaches Gemini Direct.
  */
 export function getAutomaticProviderAttempts(
   role: SpecialistRole,
   config: MedleyConfig,
+  stage?: SpecialistStage,
+  toolName?: string,
 ): AutomaticProviderAttempt[] {
   void role;
+  const useCheaperInference = config.provider === "cheaper-inference";
+  if (useCheaperInference) {
+    const taskModels = config.cheaperInferenceTaskModels;
+    let taskSpecificModel: string | undefined;
+    if (
+      toolName === "select_ai_best_mix" ||
+      (stage === "context_brief" && config.automaticStrategy === "ai-best-mix")
+    ) {
+      taskSpecificModel = taskModels?.aiBestMix;
+    } else if (stage === "candidate_options") {
+      taskSpecificModel = taskModels?.comparison;
+    } else if (stage === "quality_review") {
+      taskSpecificModel = taskModels?.qualityReview;
+    } else if (stage === "arrangement") {
+      taskSpecificModel = taskModels?.arrangement;
+    }
+    const primaryModel =
+      taskSpecificModel ||
+      config.automaticCheaperInferenceModel ||
+      (config.provider === "cheaper-inference" && config.model
+        ? config.model
+        : "gpt-5.4");
+    const fallbackModel =
+      config.automaticCheaperInferenceModel ||
+      taskModels?.arrangement ||
+      "gpt-5.4";
+    const attempts: AutomaticProviderAttempt[] = [
+      { provider: "cheaper-inference", model: primaryModel },
+    ];
+    if (fallbackModel && fallbackModel !== primaryModel) {
+      attempts.push({ provider: "cheaper-inference", model: fallbackModel });
+    }
+    return attempts;
+  }
   return [{
     provider: "openrouter",
     model:
@@ -264,8 +302,10 @@ function extractStructuredArtifactFromText(
 }
 
 function buildContext(design: MedleyDesignPayload): SpecialistContext {
+  const openingTrackId = getRequestedOpeningTrackId(design) ?? undefined;
   return {
     trackIds: new Set(design.tracks.map((track) => track.trackId)),
+    ...(openingTrackId ? { openingTrackId } : {}),
     durationsByTrackId: new Map(
       design.tracks.map((track) => [track.trackId, track.durationSec]),
     ),
@@ -337,7 +377,8 @@ export function buildDeterministicProjectBrief(
   if (design.tracks.length < 2 || !Number.isFinite(targetDurationSec)) return null;
   const trackIds = design.tracks.map((track) => track.trackId);
   const trackIdSet = new Set(trackIds);
-  const recommendedOrderIds = [...design.recommendedStrategies]
+  const openingTrackId = getRequestedOpeningTrackId(design);
+  const suggestedOrderIds = [...design.recommendedStrategies]
     .sort((a, b) => b.score - a.score)
     .map((strategy) => strategy.orderedTracks.map((track) => track.trackId))
     .find(
@@ -346,6 +387,10 @@ export function buildDeterministicProjectBrief(
         new Set(order).size === trackIds.length &&
         order.every((trackId) => trackIdSet.has(trackId)),
     ) ?? trackIds;
+  // Keep the brief's suggested order consistent with the user's choice.
+  const recommendedOrderIds = openingTrackId
+    ? [openingTrackId, ...suggestedOrderIds.filter((trackId) => trackId !== openingTrackId)]
+    : suggestedOrderIds;
   const brief = ProjectBriefSchema.parse({
     schemaVersion: 1,
     projectId,
@@ -861,7 +906,16 @@ export function buildValidatedArrangementOptions(
         );
         if (!variants.length) return [];
       }
-      return variants.map((variant) => {
+      const topVariants = variants.length > 32
+        ? [...variants]
+            .sort((a, b) => {
+              const aDist = Math.abs(a.partialDurationSec - targetPartialDurationSec);
+              const bDist = Math.abs(b.partialDurationSec - targetPartialDurationSec);
+              return b.score - a.score || aDist - bDist;
+            })
+            .slice(0, 32)
+        : variants;
+      return topVariants.map((variant) => {
       const plan = ArrangementPlanSchema.parse({
         schemaVersion: 1,
         arrangementVersion: 1,
@@ -979,6 +1033,176 @@ export function buildValidatedArrangementOptions(
     }));
 }
 
+/**
+ * If the requested target duration cannot be satisfied by any valid local
+ * arrangement of the selected tracks (for example, a 3-track subset whose
+ * maximum medley duration is ~485s when the user's target slider is set to
+ * 600s), find the closest target duration that produces at least one locally
+ * validated arrangement option.
+ */
+export function resolveAchievableTargetDurationSec(
+  design: MedleyDesignPayload,
+  requestedTargetDurationSec: number,
+  projectId = "target-duration-probe",
+  contextOverride?: SpecialistContext,
+): number {
+  if (!Number.isFinite(requestedTargetDurationSec) || requestedTargetDurationSec <= 0) {
+    return requestedTargetDurationSec;
+  }
+  const baseContext = contextOverride ?? buildContext(design);
+  const initialContext: SpecialistContext = {
+    ...baseContext,
+    targetDurationSec: requestedTargetDurationSec,
+  };
+  const initialBrief = buildDeterministicProjectBrief(
+    design,
+    projectId,
+    requestedTargetDurationSec,
+    initialContext,
+  );
+  if (!initialBrief) return requestedTargetDurationSec;
+  if (buildValidatedArrangementOptions(design, initialBrief, initialContext, 1).length > 0) {
+    return requestedTargetDurationSec;
+  }
+
+  const requestedStyle = design.userConstraints.style;
+  const targetPartialDurationSec = Math.max(0, requestedTargetDurationSec - 30);
+  const unboundedMaximumPartialSec =
+    Math.max(
+      requestedTargetDurationSec,
+      design.tracks.reduce(
+        (sum, track) => sum + Math.max(0, track.durationSec || 0),
+        0,
+      ),
+    ) + 60;
+
+  const achievableCandidates = findConnectedFallbackJourneys(design, initialBrief)
+    .slice(0, 16)
+    .flatMap((journey) => {
+      const orderedTrackIds = journey.orderedTrackIds;
+      let variants: ArrangementVariant[] = [{
+        transitions: [],
+        score: 0,
+        partialDurationSec: 0,
+      }];
+      for (let index = 0; index < orderedTrackIds.length - 1; index++) {
+        const options = fallbackTransitionOptions(
+          design,
+          orderedTrackIds[index],
+          orderedTrackIds[index + 1],
+        );
+        if (!options.length) return [];
+        variants = variants.flatMap((variant) => {
+          const previous = variant.transitions.at(-1);
+          return options.flatMap((transition) => {
+            const segmentDurationSec = previous
+              ? transition.fromExitSec - previous.toEntrySec
+              : transition.fromExitSec;
+            if (
+              previous
+                ? segmentDurationSec < VALIDATED_TRANSITION_DURATION_SEC
+                : segmentDurationSec <= 0
+            ) {
+              return [];
+            }
+            return [{
+              transitions: [...variant.transitions, transition],
+              score:
+                variant.score +
+                transition.score * 0.75 +
+                scoreTransitionStyleFit(
+                  requestedStyle,
+                  transition.transitionType,
+                ) *
+                  0.25,
+              partialDurationSec:
+                variant.partialDurationSec +
+                segmentDurationSec -
+                VALIDATED_TRANSITION_DURATION_SEC,
+            }];
+          });
+        });
+        variants = retainTargetDurationVariants(
+          variants,
+          targetPartialDurationSec,
+          unboundedMaximumPartialSec,
+        );
+        if (!variants.length) return [];
+      }
+      const topVariants = variants.length > 64
+        ? [...variants]
+            .sort((a, b) => {
+              const aDist = Math.abs(a.partialDurationSec - targetPartialDurationSec);
+              const bDist = Math.abs(b.partialDurationSec - targetPartialDurationSec);
+              return aDist - bDist || b.score - a.score;
+            })
+            .slice(0, 64)
+        : variants;
+      return topVariants.flatMap((variant) => {
+        const plan = ArrangementPlanSchema.parse({
+          schemaVersion: 1,
+          arrangementVersion: 1,
+          projectId: initialBrief.projectId,
+          strategy: "Locally validated arrangement option",
+          orderedTrackIds,
+          transitions: variant.transitions.map((transition, index) => ({
+            transitionId: `validated-transition-${index + 1}`,
+            transitionCandidateId: createTransitionCandidateAuthority(transition),
+            fromTrackId: transition.fromTrackId,
+            fromSectionId: transition.fromSectionId,
+            toTrackId: transition.toTrackId,
+            toSectionId: transition.toSectionId,
+            fromExitSec: transition.fromExitSec,
+            toEntrySec: transition.toEntrySec,
+            duration: VALIDATED_TRANSITION_DURATION_SEC,
+            style: styleForTransitionType(transition.transitionType),
+            beatAlign: transition.transitionType !== "hard_cut",
+            notes: "Locally measured transition candidate",
+          })),
+          confidence: Math.min(1, variant.score / Math.max(1, orderedTrackIds.length - 1)),
+          warnings: ["Every transition is copied from locally measured candidate data."],
+        });
+        const durationSec = estimateArrangementDurationSec(plan, initialContext);
+        if (durationSec === null || durationSec <= 0) return [];
+        const candidateTargetSec = Math.max(10, Math.round(durationSec));
+        const errors = validateArrangementContext(plan, {
+          ...baseContext,
+          targetDurationSec: candidateTargetSec,
+        });
+        if (errors.length > 0) return [];
+        return [{
+          candidateTargetSec,
+          durationSec,
+          score: variant.score,
+        }];
+      });
+    })
+    .sort(
+      (a, b) =>
+        Math.abs(a.durationSec - requestedTargetDurationSec) -
+          Math.abs(b.durationSec - requestedTargetDurationSec) ||
+        b.score - a.score,
+    );
+
+  const triedTargets = new Set<number>();
+  for (const candidate of achievableCandidates) {
+    if (triedTargets.has(candidate.candidateTargetSec)) continue;
+    triedTargets.add(candidate.candidateTargetSec);
+    const probeContext: SpecialistContext = {
+      ...baseContext,
+      targetDurationSec: candidate.candidateTargetSec,
+    };
+    const probeBrief: ProjectBrief = {
+      ...initialBrief,
+      targetDurationSec: candidate.candidateTargetSec,
+    };
+    if (buildValidatedArrangementOptions(design, probeBrief, probeContext, 1).length > 0) {
+      return candidate.candidateTargetSec;
+    }
+  }
+  return requestedTargetDurationSec;
+}
+
 async function requestStructuredArtifact<T>(
   options: StructuredRequestOptions<T>,
 ): Promise<T> {
@@ -996,7 +1220,12 @@ async function requestStructuredArtifact<T>(
     onModel,
   } = options;
   let lastError: unknown = null;
-  for (const attempt of getAutomaticProviderAttempts(role, config)) {
+  for (const attempt of getAutomaticProviderAttempts(
+    role,
+    config,
+    options.stage,
+    toolName,
+  )) {
     const { provider, model } = attempt;
     assertActive(signal);
     onModel(model);
@@ -1031,35 +1260,48 @@ async function requestStructuredArtifact<T>(
     };
     while (repairAttempt <= 1) {
       try {
-        const session = createProviderSession(
-          // The browser carries only server-managed sentinels when configured;
-          // each provider route resolves its real credential locally.
-          { ...config, provider, model },
-          systemInstruction,
-          tools,
-          0.1,
-          [],
-          {
-            stage: options.stage,
-            role,
-            requiredToolName: toolName,
-            onRequestAudit: options.onRequestAudit,
-          },
-        );
         let result;
-        try {
-          result = await session.send(message, {
-            signal,
-            requestId: `${options.sessionId}:${options.stage}:${model}:${repairAttempt}`,
-            timeoutMs: PROVIDER_REQUEST_TIMEOUT_MS,
-            messageCategory: repairAttempt ? "repairErrors" : "stageData",
-          });
-        } catch (error: any) {
-          if (error?.status !== 400 || usedStructuredOutputFallback) throw error;
-          onLog(
-            `Specialist ${role}: ${model} rejected the tool-call request. Retrying once with OpenRouter strict JSON Schema output.`,
-          );
+        if (usedStructuredOutputFallback) {
           result = await sendStructuredOutput(message, repairAttempt);
+        } else {
+          const session = createProviderSession(
+            // The browser carries only server-managed sentinels when configured;
+            // each provider route resolves its real credential locally.
+            { ...config, provider, model },
+            systemInstruction,
+            tools,
+            0.1,
+            [],
+            {
+              stage: options.stage,
+              role,
+              requiredToolName: toolName,
+              onRequestAudit: options.onRequestAudit,
+            },
+          );
+          try {
+            result = await session.send(message, {
+              signal,
+              requestId: `${options.sessionId}:${options.stage}:${model}:${repairAttempt}`,
+              timeoutMs: PROVIDER_REQUEST_TIMEOUT_MS,
+              messageCategory: repairAttempt ? "repairErrors" : "stageData",
+            });
+          } catch (error: any) {
+            const isToolCallParseError = Boolean(
+              error?.rawArguments ||
+                /Failed to parse tool call arguments/i.test(error?.message || ""),
+            );
+            if (
+              (error?.status !== 400 && !isToolCallParseError) ||
+              usedStructuredOutputFallback
+            ) {
+              throw error;
+            }
+            onLog(
+              `Specialist ${role}: ${model} ${isToolCallParseError ? "returned malformed tool-call JSON" : "rejected the tool-call request"}. Retrying once with OpenRouter strict JSON Schema output.`,
+            );
+            result = await sendStructuredOutput(message, repairAttempt);
+          }
         }
         assertActive(signal);
         let call = result.functionCalls?.find(
@@ -1328,6 +1570,27 @@ function makeCheckpoint(
   };
 }
 
+function describeAudioReviewDiagnostics(diagnostics: any): string {
+  if (!diagnostics || typeof diagnostics !== "object") return "";
+  const parts: string[] = [];
+  if (diagnostics.audioConfirmed) {
+    parts.push(`audio received (${Number(diagnostics.audioTokens).toLocaleString("en-US")} audio tokens)`);
+  } else {
+    parts.push("audio receipt unconfirmed by the provider");
+  }
+  const attempts = Number(diagnostics.attempts);
+  if (Number.isFinite(attempts) && attempts > 0) {
+    parts.push(`${attempts} attempt${attempts === 1 ? "" : "s"}`);
+  }
+  if (typeof diagnostics.costUsd === "number") {
+    parts.push(`about $${diagnostics.costUsd.toFixed(4)}`);
+  }
+  if (typeof diagnostics.latencyMs === "number") {
+    parts.push(`${(diagnostics.latencyMs / 1000).toFixed(1)}s`);
+  }
+  return ` (${parts.join(" · ")})`;
+}
+
 export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
   if (options.resume && options.resume.workflowVersion !== 4) {
     throw new Error(
@@ -1408,9 +1671,21 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
       activeRole: null,
       activeModel: null,
     });
-    const targetDurationSec = Number.isFinite(context.targetDurationSec)
-      ? context.targetDurationSec
+    const rawTargetDurationSec = Number.isFinite(context.targetDurationSec)
+      ? context.targetDurationSec!
       : options.config.targetDuration * 60;
+    const targetDurationSec = resolveAchievableTargetDurationSec(
+      options.design,
+      rawTargetDurationSec,
+      options.sessionId,
+      context,
+    );
+    if (Math.abs(targetDurationSec - rawTargetDurationSec) > 0.5) {
+      options.onLog(
+        `Adjusted target duration from ${Math.round(rawTargetDurationSec)}s to ${targetDurationSec}s to fit the achievable timeline of the ${options.design.tracks.length} selected track(s).`,
+      );
+    }
+    context.targetDurationSec = targetDurationSec;
     projectBrief = buildDeterministicProjectBrief(
       options.design,
       options.sessionId,
@@ -1435,12 +1710,34 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
     );
     await saveRequired({ stage: "arrangement", projectBrief });
   } else {
+    let targetAdaptedOnResume = false;
+    if (!checkpoint.arrangementPlan) {
+      const adaptedTargetSec = resolveAchievableTargetDurationSec(
+        options.design,
+        projectBrief.targetDurationSec,
+        options.sessionId,
+        context,
+      );
+      if (Math.abs(adaptedTargetSec - projectBrief.targetDurationSec) > 0.5) {
+        options.onLog(
+          `Adjusted target duration from ${Math.round(projectBrief.targetDurationSec)}s to ${adaptedTargetSec}s to fit the achievable timeline of the ${options.design.tracks.length} selected track(s).`,
+        );
+        context.targetDurationSec = adaptedTargetSec;
+        projectBrief = {
+          ...projectBrief,
+          targetDurationSec: adaptedTargetSec,
+        };
+        targetAdaptedOnResume = true;
+      }
+    }
     await readJsonResponse(
       await fetch("/api/session/project-brief", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": `${options.sessionId}:project-brief`,
+          "Idempotency-Key": targetAdaptedOnResume
+            ? `${options.sessionId}:project-brief:${Math.round(projectBrief.targetDurationSec)}`
+            : `${options.sessionId}:project-brief`,
         },
         body: JSON.stringify({
           sessionId: options.sessionId,
@@ -1478,7 +1775,12 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
   if (!arrangementPlan) {
     if (validatedArrangementOptions.length) {
       options.onLog(
-        `Local authority checks prepared ${validatedArrangementOptions.length} complete arrangement option(s) for OpenRouter selection.`,
+        `Local authority checks prepared ${validatedArrangementOptions.length} complete arrangement option(s) for OpenRouter selection.` +
+          (arrangementContext.openingTrackId
+            ? ` Every option starts with your chosen song: ${
+                options.design.tracks.find((track) => track.trackId === arrangementContext.openingTrackId)?.filename ?? arrangementContext.openingTrackId
+              }.`
+            : ""),
       );
     } else {
       options.onLog(
@@ -1487,7 +1789,10 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
       throw new Error(
         "No valid arrangement could be built from the saved local transition analysis. " +
         "OpenRouter was not called and no draft was rendered. The saved transition choices cannot include every selected track within the requested duration and balance limits. " +
-        "Cancel this attempt and start a new arrangement so local analysis can rebuild complete transition coverage.",
+        "Cancel this attempt and start a new arrangement so local analysis can rebuild complete transition coverage." +
+        (arrangementContext.openingTrackId
+          ? " You also chose a song to start with; if this keeps happening, try a different starting song or leave it on automatic."
+          : ""),
       );
     }
     options.onStage(
@@ -1819,6 +2124,7 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
       activeModel: null,
     });
   };
+  let lastVerifiedCandidate: RenderCandidate | null = currentCandidate ?? null;
   while (true) {
     let executionReport = checkpoint.executionReport;
     let candidateData: {
@@ -1839,94 +2145,139 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         activeRole: null,
         activeModel: null,
       });
-      executionReport = await runProductionRole({
-        workflow: options,
-        plan: arrangementPlan,
-        correctionCount,
-        review: qualityReview,
-        repairErrors: productionRepairErrors,
-        executionVersion,
-        onRepair: () =>
-          saveProgress({ repairCount: checkpoint.repairCount + 1 }),
-        onModel: (model) =>
-          saveProgress({
-            activeRole: "production",
-            activeModel: model,
-            attemptedModels: [
-              ...new Set([...checkpoint.attemptedModels, model]),
-            ],
-          }),
-      });
-      await saveRequired({ stage: "review_candidate", executionReport });
-      options.onStage("review_candidate", null, null);
-      let renderPayload: unknown = null;
       try {
-        for (let registrationAttempt = 0; registrationAttempt < 2; registrationAttempt++) {
-          const response = await fetch("/api/render-review-candidate", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Idempotency-Key": `${options.sessionId}:candidate:${arrangementPlan.arrangementVersion}:${executionVersion}:${currentCandidate?.candidateId ?? "root"}`,
-            },
-            body: JSON.stringify({
-              sessionId: options.sessionId,
-              arrangementVersion: arrangementPlan.arrangementVersion,
-              executionVersion,
-              parentCandidateId: currentCandidate?.candidateId ?? null,
+        executionReport = await runProductionRole({
+          workflow: options,
+          plan: arrangementPlan,
+          correctionCount,
+          review: qualityReview,
+          repairErrors: productionRepairErrors,
+          executionVersion,
+          onRepair: () =>
+            saveProgress({ repairCount: checkpoint.repairCount + 1 }),
+          onModel: (model) =>
+            saveProgress({
+              activeRole: "production",
+              activeModel: model,
+              attemptedModels: [
+                ...new Set([...checkpoint.attemptedModels, model]),
+              ],
             }),
-            signal: options.signal,
-          });
-          renderPayload = await response.json().catch(() => ({}));
-          if (
-            response.ok &&
-            (renderPayload as any)?.success !== false &&
-            (renderPayload as any)?.candidate
-          ) {
-            break;
-          }
-          if (
-            registrationAttempt === 0 &&
-            (renderPayload as any)?.registrationPending === true
-          ) {
-            options.onLog(
-              "Candidate audio rendered successfully; retrying manifest registration without rerendering.",
+        });
+        await saveRequired({ stage: "review_candidate", executionReport });
+        options.onStage("review_candidate", null, null);
+        let renderPayload: unknown = null;
+        try {
+          for (let registrationAttempt = 0; registrationAttempt < 2; registrationAttempt++) {
+            const response = await fetch("/api/render-review-candidate", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Idempotency-Key": `${options.sessionId}:candidate:${arrangementPlan.arrangementVersion}:${executionVersion}:${currentCandidate?.candidateId ?? "root"}`,
+              },
+              body: JSON.stringify({
+                sessionId: options.sessionId,
+                arrangementVersion: arrangementPlan.arrangementVersion,
+                executionVersion,
+                parentCandidateId: currentCandidate?.candidateId ?? null,
+              }),
+              signal: options.signal,
+            });
+            renderPayload = await response.json().catch(() => ({}));
+            if (
+              response.ok &&
+              (renderPayload as any)?.success !== false &&
+              (renderPayload as any)?.candidate
+            ) {
+              break;
+            }
+            if (
+              registrationAttempt === 0 &&
+              (renderPayload as any)?.registrationPending === true
+            ) {
+              options.onLog(
+                "Candidate audio rendered successfully; retrying manifest registration without rerendering.",
+              );
+              continue;
+            }
+            const renderError = new Error(
+              (renderPayload as any)?.error ||
+                `Render candidate request failed (${response.status})`,
             );
-            continue;
+            (renderError as any).status = response.status;
+            throw renderError;
           }
-          const renderError = new Error(
-            (renderPayload as any)?.error ||
-              `Render candidate request failed (${response.status})`,
+          candidateData = renderPayload as typeof candidateData;
+        } catch (error) {
+          if (options.signal.aborted || isAbortLike(error)) throw error;
+          if ((renderPayload as any)?.registrationPending === true) {
+            throw new Error(
+              "Candidate audio rendered successfully but manifest registration could not be recovered. The rendered MP3 was preserved; do not rerender until the manifest write failure is resolved.",
+            );
+          }
+          const repairErrors = normalizeRenderFailureFeedback(
+            renderPayload,
+            error,
           );
-          (renderError as any).status = response.status;
-          throw renderError;
-        }
-        candidateData = renderPayload as typeof candidateData;
-      } catch (error) {
-        if (options.signal.aborted || isAbortLike(error)) throw error;
-        if ((renderPayload as any)?.registrationPending === true) {
+          // Rendering the unchanged authoritative arrangement again cannot repair
+          // an FFmpeg/manifest failure. Preserve diagnostics and require a real
+          // correction or recovery instead of burning the correction budget on
+          // identical rerenders.
           throw new Error(
-            "Candidate audio rendered successfully but manifest registration could not be recovered. The rendered MP3 was preserved; do not rerender until the manifest write failure is resolved.",
+            `Candidate render failed without an automatic rerender: ${repairErrors.join("; ")}`,
           );
         }
-        const repairErrors = normalizeRenderFailureFeedback(
-          renderPayload,
-          error,
-        );
-        // Rendering the unchanged authoritative arrangement again cannot repair
-        // an FFmpeg/manifest failure. Preserve diagnostics and require a real
-        // correction or recovery instead of burning the correction budget on
-        // identical rerenders.
-        throw new Error(
-          `Candidate render failed without an automatic rerender: ${repairErrors.join("; ")}`,
-        );
+        productionRepairErrors = [];
+        currentCandidate = candidateData.candidate;
+        if (!currentCandidate.resolvedTransitions?.length) {
+          throw new Error(
+            "Automatic candidate is missing canonical resolved transitions from render",
+          );
+        }
+        lastVerifiedCandidate = currentCandidate;
+      } catch (draftBuildError: any) {
+        if (
+          options.signal.aborted ||
+          isAbortLike(draftBuildError) ||
+          /^Checkpoint persistence failure:/i.test(
+            String(draftBuildError?.message ?? ""),
+          ) ||
+          !lastVerifiedCandidate
+        ) {
+          throw draftBuildError;
+        }
+        currentCandidate = lastVerifiedCandidate;
+        arrangementPlan =
+          arrangementHistory.find(
+            (plan) =>
+              plan.arrangementVersion ===
+              lastVerifiedCandidate!.arrangementVersion,
+          ) ?? arrangementPlan;
+        const summary =
+          `Draft ${lastVerifiedCandidate.candidateVersion + 1} could not be completed (${draftBuildError?.message || draftBuildError}). ` +
+          (lastVerifiedCandidate.candidateVersion > 1
+            ? `All ${lastVerifiedCandidate.candidateVersion} technically valid drafts were preserved for Candidate Review; no final MP3 was created automatically.`
+            : "The technically valid draft was preserved for Candidate Review; no final MP3 was created automatically.");
+        options.onLog(summary);
+        await requireAutomaticManualReview(options, summary);
+        options.onStage("manual_review_required", null, null);
+        await saveRequired({
+          stage: "manual_review_required",
+          arrangementPlan,
+          currentCandidate,
+          qualityReview,
+        });
+        return {
+          summary,
+          candidateId: null,
+          outputPath: null,
+          qualityReview,
+          manualReviewRequired: true,
+        };
       }
-      productionRepairErrors = [];
-      currentCandidate = candidateData.candidate;
-      if (!currentCandidate.resolvedTransitions?.length) {
-        throw new Error(
-          "Automatic candidate is missing canonical resolved transitions from render",
-        );
-      }
+      options.onLog(
+        `[candidate-render] Draft ${currentCandidate.candidateVersion} (${currentCandidate.candidateId}) ready at ${new Date(currentCandidate.createdAt).toLocaleString()}.`,
+      );
       qualityReview = null;
       await saveRequired({
         stage: "quality_review",
@@ -1957,15 +2308,18 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
       qualityReview.candidateId !== currentCandidate.candidateId ||
       qualityReview.reviewSource !== "openrouter_audio"
     ) {
+      // CheaperInference cannot accept audio, so the listening review always
+      // runs through OpenRouter (the server picks the Gemini model per mode).
+      const configuredReviewModel = "google/gemini-3.1-pro-preview";
       options.onStage(
         "quality_review",
         "arrangement",
-        options.config.automaticOpenRouterFallbackModel ?? "google/gemini-3.1-pro-preview",
+        configuredReviewModel,
       );
       saveProgress({
         stage: "quality_review",
         activeRole: "arrangement",
-        activeModel: options.config.automaticOpenRouterFallbackModel ?? "google/gemini-3.1-pro-preview",
+        activeModel: configuredReviewModel,
       });
       try {
         const wholeMixResponse = await readJsonResponse(
@@ -1982,7 +2336,7 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
         );
         qualityReview = QualityReviewSchema.parse(wholeMixResponse.review);
         options.onLog(
-          `OpenRouter listened to the complete candidate using ${wholeMixResponse.model}.`,
+          `OpenRouter listened to the complete candidate using ${wholeMixResponse.model}${describeAudioReviewDiagnostics(wholeMixResponse.diagnostics)}.`,
         );
         // A rejected full-mix review gets one small, targeted follow-up. It
         // uploads only the affected registered transition previews, never the
@@ -2005,6 +2359,9 @@ export async function runAutomaticSpecialistWorkflow(options: WorkflowOptions) {
             }),
           );
           const targetedReview = QualityReviewSchema.parse(targetedResponse.review);
+          options.onLog(
+            `OpenRouter listened to the flagged transition clip(s) using ${targetedResponse.model}${describeAudioReviewDiagnostics(targetedResponse.diagnostics)}.`,
+          );
           qualityReview = QualityReviewSchema.parse({
             ...qualityReview,
             // A clip-only response cannot overrule the whole-mix rejection.

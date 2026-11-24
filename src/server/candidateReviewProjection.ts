@@ -61,6 +61,17 @@ export type CandidateTransitionPreview = {
   quality: TransitionPreviewQuality;
 };
 
+export type CandidateReviewResolvedTransition = {
+  transitionId: string;
+  fromTrackId: string;
+  toTrackId: string;
+  durationUsed: number;
+  style: string;
+  actualFromExitSec: number;
+  actualToEntrySec: number;
+  timelineStartSec: number;
+};
+
 export type CandidateReviewItem = {
   candidateId: string;
   draftNumber: number;
@@ -80,6 +91,7 @@ export type CandidateReviewItem = {
   reviewModel: string | null;
   transitionConcerns: CandidateTransitionConcern[];
   transitionPreviews: CandidateTransitionPreview[];
+  resolvedTransitions?: CandidateReviewResolvedTransition[];
   warnings: string[];
   planChanges: CandidatePlanChange[];
   createdAt: string;
@@ -397,6 +409,35 @@ export function buildCandidateReviewProjection(input: {
         correctionPreset: correction.correctionPreset ?? null,
       })),
       transitionPreviews,
+      resolvedTransitions: (candidate.resolvedTransitions ?? []).map((t, tIdx, arr) => {
+        let timelineStartSec = 0;
+        if (tIdx === 0) {
+          timelineStartSec = Math.max(0, t.actualFromExitSec - t.durationUsed);
+        } else {
+          let currentOffset = 0;
+          for (let i = 0; i <= tIdx; i++) {
+            const item = arr[i];
+            if (i === 0) {
+              currentOffset = Math.max(0, item.actualFromExitSec - item.durationUsed);
+            } else {
+              const prev = arr[i - 1];
+              const segDuration = Math.max(0, item.actualFromExitSec - prev.actualToEntrySec);
+              currentOffset = Math.max(0, currentOffset + segDuration - item.durationUsed);
+            }
+          }
+          timelineStartSec = currentOffset;
+        }
+        return {
+          transitionId: t.transitionId,
+          fromTrackId: t.fromTrackId,
+          toTrackId: t.toTrackId,
+          durationUsed: t.durationUsed,
+          style: t.style,
+          actualFromExitSec: t.actualFromExitSec,
+          actualToEntrySec: t.actualToEntrySec,
+          timelineStartSec: Math.round(timelineStartSec * 10) / 10,
+        };
+      }),
       warnings: [...new Set([...candidate.warnings, ...(technical?.warnings ?? []), ...(review?.warnings ?? [])])],
       planChanges: describePlanChanges(candidate, candidate.parentCandidateId ? byId.get(candidate.parentCandidateId) ?? null : null),
       createdAt: candidate.createdAt,

@@ -33,6 +33,7 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `GET /api/session/:sessionId/design-authority`
 - `GET /api/library`
 - `GET /api/preferences`
+- `GET /api/provider/cheaper-inference/models`
 - `GET /api/session/:id`
 - `GET /api/session/:id/stream`
 - `GET /api/session/:sessionId/candidates`
@@ -58,6 +59,8 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `POST /api/medley-intelligence/design`
 - `POST /api/medley-quality`
 - `POST /api/preferences/reset`
+- `POST /api/provider/cheaper-inference`
+- `POST /api/provider/cheaper-inference/preflight`
 - `POST /api/provider/gemini`
 - `POST /api/provider/openrouter`
 - `POST /api/provider/openrouter/preflight`
@@ -74,5 +77,7 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `POST /api/session/metrics`
 - `POST /api/session/project-brief`
 - `POST /api/session/quality-review`
+- `PUT /api/config/cheaper-inference-key`
 - `PUT /api/config/openrouter-key`
+- `PUT /api/config/ui`
 - `PUT /api/library/reorder`

@@ -1,6 +1,6 @@
 # AI Medley Architect
 
-AI Medley Architect analyzes selected local audio, asks OpenRouter to choose among locally measured arrangement options, renders immutable review candidates with FFmpeg, and promotes a human-selected candidate to a verified final MP3. Automatic mode never calls Gemini Direct; Manual Model mode separately supports Gemini and OpenRouter.
+AI Medley Architect analyzes selected local audio, asks the configured provider (CheaperInference by default) to choose among locally measured arrangement options, renders immutable review candidates with FFmpeg, and promotes a human-selected candidate to a verified final MP3. Automatic mode never calls Gemini Direct; Manual Model mode separately supports Gemini and OpenRouter.
 
 ## Quick start
 
@@ -13,11 +13,11 @@ npm run dev
 
 Open `http://localhost:3000`. The server binds to `127.0.0.1` only.
 
-Configure `OPENROUTER_API_KEY` and/or `GEMINI_API_KEY` in the process environment or `.env`, or enter a key for the current browser session. Browser-entered keys are memory-only. Automatic Specialist Team mode requires OpenRouter; Manual Model mode supports Gemini and OpenRouter.
+Configure `OPENROUTER_API_KEY` and/or `GEMINI_API_KEY` in the process environment or `.env`, or enter a key for the current browser session. Browser-entered keys are memory-only. Automatic Specialist Team mode requires OpenRouter for audio listening reviews; Manual Model mode supports Gemini and OpenRouter.
 
 ## Automatic workflow
 
-Selected tracks → local analysis/design → constrained OpenRouter arrangement →
+Selected tracks → local analysis/design → constrained AI arrangement choice →
 deterministic FFmpeg draft → local technical verification → OpenRouter listens
 to the rendered mix → distinct/corrected drafts remain playable in Candidate
 Review → the user chooses one → verified, journaled final promotion.

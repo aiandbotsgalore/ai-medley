@@ -9,6 +9,7 @@ import {
   measureTrackOrderDistance,
   minimumArrangementDistanceFromHistory,
   minimumMaterialArrangementDistance,
+  getRequestedOpeningTrackId,
   planGlobalTrackJourneys,
   scoreGlobalTrackJourney,
 } from "./medleyJourneyPlanner";
@@ -293,5 +294,48 @@ assert.ok(
   smoothTasteJourney.score.overall - rejectedTasteJourney.score.overall < 0.04,
   "learned taste must remain subordinate to safety and measured quality",
 );
+
+// A user-chosen opening song is a hard rule for every journey.
+for (const opener of ["b", "c"]) {
+  const pinned = planGlobalTrackJourneys(
+    { ...design, userConstraints: { openingTrackId: opener } },
+    {
+      trackIds,
+      minimumTracks: 4,
+      maximumTracks: 4,
+      targetDurationSec: 208,
+      trackPriorities: Object.fromEntries(trackIds.map((trackId) => [trackId, "must"])),
+      maximumJourneys: 6,
+    },
+  );
+  assert.ok(pinned.length > 0, `journeys should exist when starting with ${opener}`);
+  assert.ok(
+    pinned.every((journey) => journey.orderedTrackIds[0] === opener),
+    `every journey must start with ${opener}`,
+  );
+}
+// An optional pool must never drop the chosen opener.
+const pinnedPool = planGlobalTrackJourneys(
+  { ...design, userConstraints: { openingTrackId: "c" } },
+  { trackIds, minimumTracks: 2, maximumTracks: 3, targetDurationSec: 150, maximumJourneys: 6 },
+);
+assert.ok(pinnedPool.every((journey) => journey.orderedTrackIds[0] === "c"));
+// A value that is not one of the tracks is ignored, not obeyed.
+assert.equal(getRequestedOpeningTrackId({ ...design, userConstraints: { openingTrackId: "zzz" } }), null);
+assert.equal(getRequestedOpeningTrackId({ ...design, userConstraints: {} }), null);
+assert.equal(getRequestedOpeningTrackId({ ...design, userConstraints: { openingTrackId: "b" } }), "b");
+const ignored = planGlobalTrackJourneys(
+  { ...design, userConstraints: { openingTrackId: "zzz" } },
+  {
+    trackIds,
+    minimumTracks: 4,
+    maximumTracks: 4,
+    targetDurationSec: 208,
+    trackPriorities: Object.fromEntries(trackIds.map((trackId) => [trackId, "must"])),
+    objectives: ["balanced_journey"],
+    maximumJourneys: 6,
+  },
+);
+assert.deepEqual(ignored[0].orderedTrackIds, ["a", "c", "b", "d"]);
 
 console.log("medley journey planner tests passed");

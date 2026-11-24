@@ -7,6 +7,7 @@ import {
 } from "../types/specialistWorkflow";
 import {
   assertProviderRequestWithinBudget,
+  buildCheaperInferenceRequest,
   buildGeminiRequest,
   buildOpenRouterRequest,
   classifyProviderFailure,
@@ -19,7 +20,11 @@ import {
   type ProviderMessageCategory,
   type ProviderRequestAudit,
 } from "./providerRequest";
-import { SERVER_MANAGED_API_KEY } from "../constants/provider";
+import {
+  HARDCODED_CHEAPER_INFERENCE_API_KEY,
+  SERVER_MANAGED_API_KEY,
+  cleanCheaperInferenceApiKey,
+} from "../constants/provider";
 
 type ProviderResponse = {
   text?: string;
@@ -129,9 +134,13 @@ function toGeminiFunctionDeclarations(tools: unknown[]) {
 }
 
 function getActiveApiKey(config: MedleyConfig) {
-  return config.provider === "gemini"
-    ? config.geminiApiKey
-    : config.openrouterApiKey;
+  if (config.provider === "gemini") return config.geminiApiKey;
+  if (config.provider === "cheaper-inference") {
+    const raw = (config.cheaperInferenceApiKey || "").trim();
+    if (raw === SERVER_MANAGED_API_KEY) return SERVER_MANAGED_API_KEY;
+    return cleanCheaperInferenceApiKey(raw) || HARDCODED_CHEAPER_INFERENCE_API_KEY;
+  }
+  return config.openrouterApiKey;
 }
 
 function normalizeTextContent(content: unknown): string {
@@ -167,28 +176,40 @@ async function fetchOpenRouter(
   assertProviderRequestWithinBudget(request);
   const apiKey = getActiveApiKey(config);
   const serverManaged = apiKey === SERVER_MANAGED_API_KEY;
+  const isCheaperInference = config.provider === "cheaper-inference";
   for (let attempt = 0; attempt < 2; attempt++) {
     let response: Response;
     try {
-      response = await fetch(
-        serverManaged ? "/api/provider/openrouter" : OPENROUTER_API_URL,
-        {
+      const targetUrl = isCheaperInference
+        ? "/api/provider/cheaper-inference"
+        : serverManaged
+          ? "/api/provider/openrouter"
+          : OPENROUTER_API_URL;
+      const headers: Record<string, string> = isCheaperInference
+        ? {
+            "Content-Type": "text/plain",
+            ...(serverManaged || !apiKey
+              ? {}
+              : { "x-cheaper-inference-key": apiKey }),
+          }
+        : {
+            ...(serverManaged ? {} : { Authorization: `Bearer ${apiKey}` }),
+            "Content-Type": serverManaged ? "text/plain" : "application/json",
+            ...(serverManaged
+              ? {}
+              : {
+                  "HTTP-Referer": window.location.origin,
+                  "X-OpenRouter-Title": "AI Medley Architect",
+                  [OPENROUTER_ROUTING_METADATA_HEADER]:
+                    OPENROUTER_ROUTING_METADATA_VALUE,
+                }),
+          };
+      response = await fetch(targetUrl, {
         method: "POST",
-        headers: {
-          ...(serverManaged ? {} : { Authorization: `Bearer ${apiKey}` }),
-          "Content-Type": serverManaged ? "text/plain" : "application/json",
-          ...(serverManaged
-            ? {}
-            : {
-                "HTTP-Referer": window.location.origin,
-                "X-OpenRouter-Title": "AI Medley Architect",
-                [OPENROUTER_ROUTING_METADATA_HEADER]: OPENROUTER_ROUTING_METADATA_VALUE,
-              }),
-        },
+        headers,
         body: request.serializedBody,
         signal,
-      },
-      );
+      });
     } catch (cause) {
       throw classifyProviderFailure({ cause });
     }
@@ -485,18 +506,32 @@ export function createProviderSession(
           }));
 
       requestNumber++;
-      const structuredOutput = auditContext?.structuredOutput;
+      const structuredOutput = auditContext?.structuredOutput as
+        | { name: string; schema: Record<string, unknown> }
+        | undefined;
       const requestTools = structuredOutput ? [] : tools;
-      const builtRequest = buildOpenRouterRequest({
-        model: config.model,
-        temperature,
-        messages: [...messages, ...pending],
-        tools: requestTools,
-        requiredToolName: structuredOutput
-          ? undefined
-          : auditContext?.requiredToolName,
-        structuredOutput,
-      });
+      const builtRequest =
+        config.provider === "cheaper-inference"
+          ? buildCheaperInferenceRequest({
+              model: config.model,
+              temperature,
+              messages: [...messages, ...pending],
+              tools: requestTools,
+              requiredToolName: structuredOutput
+                ? undefined
+                : auditContext?.requiredToolName,
+              structuredOutput,
+            })
+          : buildOpenRouterRequest({
+              model: config.model,
+              temperature,
+              messages: [...messages, ...pending],
+              tools: requestTools,
+              requiredToolName: structuredOutput
+                ? undefined
+                : auditContext?.requiredToolName,
+              structuredOutput,
+            });
       const requestId =
         options?.requestId ??
         `${auditContext?.stage ?? "provider"}:${requestNumber}`;
@@ -600,6 +635,12 @@ export function createProviderSession(
 
 export async function analyzeAudioWithProvider(options: AnalyzeAudioOptions) {
   const { config, file, mimeType, displayName, prompt, signal } = options;
+
+  if (config.provider === "cheaper-inference") {
+    throw new Error(
+      "CheaperInference does not currently expose an audio or speech upload endpoint. Local audio analysis is used instead.",
+    );
+  }
 
   if (config.provider === "gemini") {
     if (config.geminiApiKey === SERVER_MANAGED_API_KEY) {

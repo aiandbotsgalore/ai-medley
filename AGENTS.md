@@ -16,7 +16,7 @@ The authoritative runtime and operator contract is `docs/current-operations.md`;
 8. A person must choose a draft in Candidate Review. AI approval is a recommendation and can never promote a final MP3 by itself.
 9. Final promotion copies the chosen candidate without overwriting an existing different final, verifies the promoted file, updates the manifest/history/wisdom transactionally, and only then reports completion.
 
-Automatic mode uses OpenRouter as its only cloud-provider route. It never calls Gemini Direct. Production and rendering never call a model.
+Automatic mode sends text-only steps (arrangement choice) through the configured provider (CheaperInference by default) and sends audio listening reviews through OpenRouter, because only OpenRouter accepts audio here. It never calls Gemini Direct. Production and rendering never call a model.
 
 ## Sacred Non-Negotiable Invariants
 These rules override everything else. Violating any of them is a critical failure.
@@ -38,7 +38,7 @@ These rules override everything else. Violating any of them is a critical failur
 - Candidate Review screen is the primary interface whenever drafts exist. Side-by-side comparison, “what changed”, AI plain-English review, system recommendation (clearly labeled as recommendation only), Play / Keep / Make Final.
 - Correction catalog is versioned and lives in the repo.
 - FFmpeg: always use no-overwrite default, temp file + verify with ffprobe + atomic rename. Never delete input files.
-- OpenRouter is the only cloud provider used by Automatic mode, covering constrained arrangement and registered candidate-audio review. Full transparency of model, success/fail, latency, and fallback attempts is required.
+- Automatic mode's cloud calls are: text-only steps through the configured provider (CheaperInference by default), and registered candidate-audio listening reviews (whole mix and transition clips) through OpenRouter using Gemini 3.1 Pro. Each review records whether audio really arrived (audio-token count), the attempts used and the cost. Full transparency of model, success/fail, latency, and fallback attempts is required.
 - Required OpenRouter tool decisions expose exactly one tool and use `tool_choice: "required"`, followed by strict local schema and authority validation. If a tool wrapper is unavailable, the bounded recovery path uses strict JSON Schema output with Response Healing and `provider.require_parameters: true`.
 - Provider transport retries are bounded. Tests use mocked responses by default; explicitly live integration tests may use only catalog-listed `:free` OpenRouter models and synthetic audio in an isolated data root.
 - Cost and draft limits are first-class citizens.

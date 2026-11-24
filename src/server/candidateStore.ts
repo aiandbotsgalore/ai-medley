@@ -220,15 +220,24 @@ export function writeCandidateManifestAtomic(
   });
   validateCandidateManifestSemantics(workDir, sessionId, validated);
   const target = manifestPath(workDir, sessionId);
-  const temporary = `${target}.tmp`;
-  const fd = fs.openSync(temporary, "w");
+  const directory = path.dirname(target);
+  const temporary = path.join(
+    directory,
+    `${path.basename(target)}.tmp-${process.pid}-${crypto.randomUUID()}`,
+  );
+  let fd: number | null = null;
   try {
+    fd = fs.openSync(temporary, "wx");
     fs.writeFileSync(fd, JSON.stringify(validated, null, 2), "utf8");
     fs.fsyncSync(fd);
-  } finally {
     fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(temporary, target);
+  } catch (error) {
+    if (fd !== null) fs.closeSync(fd);
+    if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
+    throw error;
   }
-  fs.renameSync(temporary, target);
 }
 
 export function sha256File(filePath: string) {
@@ -814,14 +823,18 @@ export function promoteCandidate(
     }
     recoveredInterruptedPromotion = true;
   } else {
-    fs.copyFileSync(source, partPath);
-    const copiedSize = fs.statSync(partPath).size;
-    const copiedHash = sha256File(partPath);
-    if (copiedSize !== sizeBytes || copiedHash !== sourceHash) {
-      fs.rmSync(partPath, { force: true });
-      throw new Error("Final copy integrity check failed");
+    try {
+      fs.copyFileSync(source, partPath);
+      const copiedSize = fs.statSync(partPath).size;
+      const copiedHash = sha256File(partPath);
+      if (copiedSize !== sizeBytes || copiedHash !== sourceHash) {
+        throw new Error("Final copy integrity check failed");
+      }
+      fs.renameSync(partPath, finalPath);
+    } catch (error) {
+      if (fs.existsSync(partPath)) fs.rmSync(partPath, { force: true });
+      throw error;
     }
-    fs.renameSync(partPath, finalPath);
   }
   const next: CandidateManifest = {
     ...manifest,
@@ -848,17 +861,26 @@ export function discardAutomaticSessionFiles(
   workDir: string,
   sessionId: string,
   additionalRegisteredPaths: string[] = [],
+  options?: { allowRenderedDrafts?: boolean },
 ) {
   const sessionDir = getSessionDirectory(workDir, sessionId);
   const manifest = readCandidateManifest(workDir, sessionId);
-  if (manifest.candidates.length > 0) {
+  if (manifest.candidates.length > 0 && !options?.allowRenderedDrafts) {
     throw new Error(
       "Session has rendered drafts and cannot be discarded; open Candidate Review instead",
     );
   }
   const historyProtected = manifest.finalOutputPath;
+  const candidateFiles = options?.allowRenderedDrafts
+    ? manifest.candidates.flatMap((c) => [
+        c.outputPath,
+        ...c.previewPaths,
+        ...c.debugPaths,
+      ])
+    : [];
   const registered = [
     ...additionalRegisteredPaths,
+    ...candidateFiles,
   ];
   for (const filePath of registered) {
     if (
@@ -880,7 +902,16 @@ export function discardAutomaticSessionFiles(
   }
   if (fs.existsSync(sessionDir)) {
     for (const name of fs.readdirSync(sessionDir)) {
-      if (!name.endsWith(".part")) continue;
+      const shouldRemove =
+        name.endsWith(".part") ||
+        (Boolean(options?.allowRenderedDrafts) &&
+          !historyProtected &&
+          (name === "session-state.json" ||
+            name === "design-v4.json" ||
+            name.startsWith("arrangement-") ||
+            name.startsWith("candidate-") ||
+            name.startsWith("transition-exec-")));
+      if (!shouldRemove) continue;
       const filePath = path.join(sessionDir, name);
       try {
         const realParent = fs.realpathSync.native(path.dirname(filePath));
@@ -889,5 +920,13 @@ export function discardAutomaticSessionFiles(
       } catch {}
     }
   }
-  fs.rmSync(manifestPath(workDir, sessionId), { force: true });
+  if (!historyProtected) {
+    fs.rmSync(manifestPath(workDir, sessionId), { force: true });
+    if (options?.allowRenderedDrafts && fs.existsSync(sessionDir)) {
+      try {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
 }
+

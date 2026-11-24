@@ -6,10 +6,11 @@ import type { ExecutionContextSummary } from "./ExecutionContextPanel";
 import LogPanel from "./LogPanel";
 import MedleyMatchPanel from "./MedleyMatchPanel";
 import MetricsSidebar from "./MetricsSidebar";
+import { useLogs } from "../utils/logStore";
 
 type DiagnosticsDrawerProps = {
   status: string;
-  logs: string[];
+  logs?: string[];
   currentPhase?: string | null;
   iteration?: { current: number; max: number } | null;
   activeModel?: string | null;
@@ -40,6 +41,7 @@ export default function DiagnosticsDrawer({
   executionContext,
   defaultOpen = false,
 }: DiagnosticsDrawerProps) {
+  const effectiveLogs = useLogs(logs);
   return (
     <details
       className="group rounded-xl border border-white/10 bg-black/15"
@@ -49,9 +51,9 @@ export default function DiagnosticsDrawer({
         <span className="inline-flex items-center gap-2">
           <Activity aria-hidden="true" className="h-4 w-4" />
           Technical details and activity
-          {logs.length > 0 && (
+          {effectiveLogs.length > 0 && (
             <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
-              {logs.length} events
+              {effectiveLogs.length} events
             </span>
           )}
         </span>
@@ -104,7 +106,7 @@ export default function DiagnosticsDrawer({
         </section>
 
         <div className="mt-5">
-          <LogPanel status={status} logs={logs} />
+          <LogPanel status={status} logs={effectiveLogs} />
         </div>
 
         {(metrics || summary) && (

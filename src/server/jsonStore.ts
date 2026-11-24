@@ -26,7 +26,7 @@ function syncDirectoryBestEffort(directory: string) {
   }
 }
 
-function writeBytesAtomic(filePath: string, bytes: Buffer | string) {
+export function writeBytesAtomic(filePath: string, bytes: Buffer | string) {
   const directory = path.dirname(filePath);
   fs.mkdirSync(directory, { recursive: true });
   const temporaryPath = path.join(

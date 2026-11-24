@@ -28,7 +28,7 @@ export type ProviderRequestBreakdown = Record<
 >;
 
 export type BuiltProviderRequest = {
-  provider: "openrouter" | "gemini";
+  provider: "openrouter" | "cheaper-inference" | "gemini";
   requestBody: Record<string, unknown>;
   serializedBody: string;
   utf8Bytes: number;
@@ -388,6 +388,112 @@ export function buildOpenRouterRequest(input: {
   };
 }
 
+export function buildCheaperInferenceRequest(input: {
+  model: string;
+  temperature: number;
+  messages: CategorizedProviderMessage[];
+  tools: unknown[];
+  requiredToolName?: string;
+  ranking?: "balance" | "discount" | "speed";
+  structuredOutput?: {
+    name: string;
+    schema: Record<string, unknown>;
+  };
+}): BuiltProviderRequest {
+  const needsGoogleSchemaProjection =
+    input.model.startsWith("google/") || input.model.startsWith("gemini-");
+  const structuredOutputName = input.structuredOutput?.name;
+  const omittedProviderProperties =
+    input.requiredToolName === "set_design_plan" ||
+    structuredOutputName === "set_design_plan"
+      ? new Set(["executionPermissions"])
+      : new Set<string>();
+  const providerTools =
+    input.requiredToolName && needsGoogleSchemaProjection
+      ? input.tools.map((tool) =>
+          toGoogleOpenRouterTool(tool, omittedProviderProperties),
+        )
+      : input.tools;
+  const providerStructuredOutput =
+    input.structuredOutput && needsGoogleSchemaProjection
+      ? {
+          ...input.structuredOutput,
+          schema: toGoogleOpenRouterSchema(
+            input.structuredOutput.schema,
+            omittedProviderProperties,
+          ),
+        }
+      : input.structuredOutput;
+  const toolChoice = input.structuredOutput
+    ? undefined
+    : input.requiredToolName
+      ? "required"
+      : "auto";
+  const ranking = input.ranking ?? "balance";
+  const requestBody = {
+    model: input.model,
+    temperature: input.temperature,
+    max_tokens: OPENROUTER_MAX_OUTPUT_TOKENS,
+    ranking,
+    messages: input.messages.map((item) => item.message),
+    ...(input.structuredOutput
+      ? {
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: input.structuredOutput.name,
+              strict: true,
+              schema: providerStructuredOutput?.schema,
+            },
+          },
+        }
+      : {
+          tools: providerTools,
+          tool_choice: toolChoice,
+        }),
+  };
+  const serializedBody = JSON.stringify(requestBody);
+  const total = measureSerialized(serializedBody);
+  const messagesByCategory = (category: ProviderMessageCategory) =>
+    input.messages
+      .filter((item) => item.category === category)
+      .map((item) => item.message);
+  const breakdown: ProviderRequestBreakdown = {
+    systemPrompt: measureValue(messagesByCategory("systemPrompt")),
+    stageData: measureValue(messagesByCategory("stageData")),
+    toolSchemas: measureValue(providerStructuredOutput ?? providerTools),
+    messageHistory: measureValue(messagesByCategory("messageHistory")),
+    toolResults: measureValue(messagesByCategory("toolResults")),
+    repairErrors: measureValue(messagesByCategory("repairErrors")),
+    requestEnvelope: measureValue({
+      model: input.model,
+      temperature: input.temperature,
+      max_tokens: OPENROUTER_MAX_OUTPUT_TOKENS,
+      ranking,
+      ...(input.structuredOutput
+        ? {
+            response_format: {
+              type: "json_schema",
+              json_schema: { name: input.structuredOutput.name, strict: true },
+            },
+          }
+        : {
+            tool_choice: toolChoice,
+          }),
+    }),
+  };
+
+  return {
+    provider: "cheaper-inference",
+    requestBody,
+    serializedBody,
+    utf8Bytes: total.utf8Bytes,
+    estimatedTokens: total.estimatedTokens,
+    withinHardLimits: isWithinRequestLimits(total, breakdown),
+    breakdown,
+  };
+}
+
 export function buildGeminiRequest(input: {
   model: string;
   temperature: number;
@@ -472,7 +578,10 @@ function redactProviderSecrets(value: string): string {
     // Redact the credential itself even when it appears after an
     // Authorization label or inside a quoted JSON error string.
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/\bsk-or-v1-[A-Za-z0-9_-]+\b/gi, "[REDACTED]")
+    .replace(
+      /\b(?:sk-or-v1-|ci_live_|ir_live_|ci_test_)[A-Za-z0-9_-]+\b/gi,
+      "[REDACTED]",
+    )
     .replace(
       /(["']?(?:api[_ -]?key|authorization|access[_ -]?token|token|secret)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi,
       "$1[REDACTED]",

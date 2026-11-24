@@ -73,7 +73,11 @@ export default function Header({
             AI Medley Architect
           </h1>
           <span className="hidden text-xs text-[var(--text-muted)] sm:block">
-            {provider === "gemini" ? "Manual · Gemini Direct" : "Local production · OpenRouter"}
+            {provider === "gemini"
+              ? "Manual · Gemini Direct"
+              : provider === "cheaper-inference"
+                ? "Local production · CheaperInference"
+                : "Local production · OpenRouter"}
           </span>
         </div>
       </div>

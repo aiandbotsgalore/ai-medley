@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ListMusic, Sparkles, X } from "lucide-react";
-import { SERVER_MANAGED_API_KEY } from "../constants/provider";
+import {
+  HARDCODED_CHEAPER_INFERENCE_API_KEY,
+  SERVER_MANAGED_API_KEY,
+} from "../constants/provider";
 import type { LibraryFile } from "./LibrarySidebar";
 import type { MedleyPreferenceModel } from "../types/medleyPreferences";
 
@@ -12,16 +15,131 @@ interface ConfigPanelProps {
   onClose: () => void;
 }
 
-export type ProviderId = "gemini" | "openrouter";
+export type ProviderId = "gemini" | "openrouter" | "cheaper-inference";
 export type AudioAnalysisMode = "local" | "clips" | "ask" | "cloud";
 export type ModelMode = "automatic" | "manual";
 export type AutomaticStrategy = "all-selected" | "ai-best-mix";
 export type AiBestMixTrackPriority = "must" | "prefer" | "optional";
+export type CheaperInferenceTierPreset =
+  | "best-overall"
+  | "fast-budget"
+  | "heavy-frontier"
+  | "custom";
+
+export interface CheaperInferenceTaskModels {
+  arrangement: string;
+  aiBestMix: string;
+  comparison: string;
+  qualityReview: string;
+  manual: string;
+}
+
+export const CHEAPER_INFERENCE_TIER_PRESETS: Record<
+  Exclude<CheaperInferenceTierPreset, "custom">,
+  {
+    id: Exclude<CheaperInferenceTierPreset, "custom">;
+    label: string;
+    badge: string;
+    desc: string;
+    models: CheaperInferenceTaskModels;
+  }
+> = {
+  "best-overall": {
+    id: "best-overall",
+    label: "#1 Best Overall",
+    badge: "Recommended",
+    desc: "Optimal balance of strict JSON reliability, musical curation, and cost",
+    models: {
+      arrangement: "gpt-5.4",
+      aiBestMix: "claude-sonnet-5.5",
+      comparison: "gpt-5.6-terra",
+      qualityReview: "gemini-3.1-pro",
+      manual: "gpt-5.4",
+    },
+  },
+  "fast-budget": {
+    id: "fast-budget",
+    label: "Best Fast / Budget",
+    badge: "Up to 60% Off",
+    desc: "Fastest response times and deepest per-token discounts across all 5 tasks",
+    models: {
+      arrangement: "gpt-5.6-luna",
+      aiBestMix: "deepseek-v4-pro-0813",
+      comparison: "gpt-6-luna",
+      qualityReview: "gemini-3.5-flash-lite",
+      manual: "gpt-5.4-mini",
+    },
+  },
+  "heavy-frontier": {
+    id: "heavy-frontier",
+    label: "Best Heavy-Duty / Frontier",
+    badge: "Max Intelligence",
+    desc: "Flagship frontier models for large track pools and intricate transitions",
+    models: {
+      arrangement: "gpt-6.1-sol",
+      aiBestMix: "claude-opus-5.5",
+      comparison: "claude-sonnet-4.5",
+      qualityReview: "gpt-5.4",
+      manual: "gpt-6.1-sol",
+    },
+  },
+};
+
+export const CHEAPER_INFERENCE_TASK_DEFINITIONS: ReadonlyArray<{
+  key: keyof CheaperInferenceTaskModels;
+  label: string;
+  desc: string;
+}> = [
+  {
+    key: "arrangement",
+    label: "1. Arrangement (All Selected)",
+    desc: "Selects optimal track order & transitions via set_design_plan",
+  },
+  {
+    key: "aiBestMix",
+    label: "2. AI Best Mix Pool Curation",
+    desc: "Judges BPM, key, and energy to curate the strongest subset via select_ai_best_mix",
+  },
+  {
+    key: "comparison",
+    label: "3. Distinct Draft 2 & 3 Comparison Builder",
+    desc: "Builds materially different alternate journeys clearing local distance thresholds",
+  },
+  {
+    key: "qualityReview",
+    label: "4. Draft Quality & Transition Review (not used)",
+    desc: "Not used: listening reviews need audio, which CheaperInference cannot accept, so they always run on OpenRouter (Gemini 3.1 Pro for the whole mix, Gemini 3.8 Flash for clips)",
+  },
+  {
+    key: "manual",
+    label: "5. Manual Mode Multi-Turn DJ Loop",
+    desc: "Interactive multi-step tool loop (analyze_audio → apply_transition → render_final)",
+  },
+];
+
+export function detectCheaperInferenceTier(
+  taskModels: CheaperInferenceTaskModels,
+): CheaperInferenceTierPreset {
+  for (const preset of Object.values(CHEAPER_INFERENCE_TIER_PRESETS)) {
+    if (
+      preset.models.arrangement === taskModels.arrangement &&
+      preset.models.aiBestMix === taskModels.aiBestMix &&
+      preset.models.comparison === taskModels.comparison &&
+      preset.models.qualityReview === taskModels.qualityReview &&
+      preset.models.manual === taskModels.manual
+    ) {
+      return preset.id;
+    }
+  }
+  return "custom";
+}
 
 export interface MedleyConfig {
   configVersion: 5;
   modelMode: ModelMode;
   automaticStrategy: AutomaticStrategy;
+  /** Library track the medley must start with; null lets the app decide. */
+  openingTrackId?: string | null;
   aiBestMixMinimumTracks: number;
   aiBestMixMaximumTracks: number;
   aiBestMixTrackPriorities: Record<string, AiBestMixTrackPriority>;
@@ -29,9 +147,12 @@ export interface MedleyConfig {
   model: string;
   geminiApiKey: string;
   openrouterApiKey: string;
-  // Automatic v4 routes every AI request through OpenRouter. This is its
-  // arrangement model; server-side audio reviews use pinned OpenRouter models.
+  cheaperInferenceApiKey?: string;
+  // Automatic v4 routes AI arrangement requests through OpenRouter or CheaperInference.
   automaticOpenRouterFallbackModel?: string;
+  automaticCheaperInferenceModel?: string;
+  cheaperInferenceTierPreset?: CheaperInferenceTierPreset;
+  cheaperInferenceTaskModels?: CheaperInferenceTaskModels;
   audioAnalysisMode: AudioAnalysisMode;
   style: "dj-set" | "smooth-transitions" | "mashup" | "acoustic" | "custom";
   temperature: number;
@@ -45,6 +166,7 @@ export const DEFAULT_CONFIG: MedleyConfig = {
   configVersion: 5,
   modelMode: "automatic",
   automaticStrategy: "all-selected",
+  openingTrackId: null,
   aiBestMixMinimumTracks: 3,
   aiBestMixMaximumTracks: 10,
   aiBestMixTrackPriorities: {},
@@ -52,7 +174,13 @@ export const DEFAULT_CONFIG: MedleyConfig = {
   model: "google/gemini-3.1-pro-preview",
   geminiApiKey: "",
   openrouterApiKey: "",
+  cheaperInferenceApiKey: HARDCODED_CHEAPER_INFERENCE_API_KEY,
   automaticOpenRouterFallbackModel: "google/gemini-3.1-pro-preview",
+  automaticCheaperInferenceModel: "gpt-5.4",
+  cheaperInferenceTierPreset: "best-overall",
+  cheaperInferenceTaskModels: {
+    ...CHEAPER_INFERENCE_TIER_PRESETS["best-overall"].models,
+  },
   audioAnalysisMode: "local",
   style: "smooth-transitions",
   temperature: 0.1,
@@ -193,10 +321,153 @@ export const OPENROUTER_MODELS = [
   },
 ] as const;
 
+export const CHEAPER_INFERENCE_MODELS = [
+  {
+    id: "gpt-5.4",
+    label: "GPT-5.4 ($1.63/M in · 35% off)",
+    desc: "#1 Best Overall for Arrangement & Manual DJ Loop",
+  },
+  {
+    id: "claude-sonnet-5.5",
+    label: "Claude Sonnet 5.5 ($1.33/M in · 34% off)",
+    desc: "#1 Best Overall for AI Best Mix Pool Curation",
+  },
+  {
+    id: "gpt-5.6-terra",
+    label: "GPT-5.6 Terra ($0.82/M in · 59% off)",
+    desc: "#1 Best Overall for Distinct Draft 2 & 3 Comparison Builder",
+  },
+  {
+    id: "gemini-3.1-pro",
+    label: "Gemini 3.1 Pro ($1.61/M in · 19% off)",
+    desc: "#1 Best Overall for Draft Quality & Transition Review",
+  },
+  {
+    id: "gpt-5.6-luna",
+    label: "GPT-5.6 Luna ($0.08/M in · 60% off)",
+    desc: "Best Fast/Budget for Arrangement (All Selected)",
+  },
+  {
+    id: "deepseek-v4-pro-0813",
+    label: "DeepSeek V4 Pro 0813 ($0.33/M in · 50% off)",
+    desc: "Best Fast/Budget for AI Best Mix Pool Curation",
+  },
+  {
+    id: "gpt-6-luna",
+    label: "GPT-6 Luna ($0.065/M in · 35% off)",
+    desc: "Best Fast/Budget for Distinct Draft 2 & 3 Comparison Builder",
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash Lite ($0.20/M in · 35% off)",
+    desc: "Best Fast/Budget for Draft Quality & Transition Review",
+  },
+  {
+    id: "gpt-5.4-mini",
+    label: "GPT-5.4 Mini ($0.49/M in · 35% off)",
+    desc: "Best Fast/Budget for Manual Mode Multi-Turn DJ Loop",
+  },
+  {
+    id: "gpt-6.1-sol",
+    label: "GPT-6.1 Sol ($1.30/M in · 35% off)",
+    desc: "Best Heavy-Duty/Frontier for Arrangement & Manual DJ Loop",
+  },
+  {
+    id: "claude-opus-5.5",
+    label: "Claude Opus 5.5 ($2.60/M in · 35% off)",
+    desc: "Best Heavy-Duty/Frontier for AI Best Mix Pool Curation",
+  },
+  {
+    id: "claude-sonnet-4.5",
+    label: "Claude Sonnet 4.5 ($1.95/M in · 35% off)",
+    desc: "Best Heavy-Duty/Frontier for Distinct Draft 2 & 3 Comparison Builder",
+  },
+  {
+    id: "gpt-5-mini",
+    label: "GPT-5 Mini ($0.16/M in · 35% off)",
+    desc: "High-speed, low-cost structured output & tool calls",
+  },
+  {
+    id: "claude-opus-4.6",
+    label: "Claude Opus 4.6 ($3.25/M in · 35% off)",
+    desc: "Deep musical arrangement & complex reasoning",
+  },
+  {
+    id: "claude-sonnet-5",
+    label: "Claude Sonnet 5 ($1.14/M in · 35% off)",
+    desc: "Fast frontier reasoning & curation",
+  },
+  {
+    id: "claude-opus-5",
+    label: "Claude Opus 5 ($2.28/M in · 35% off)",
+    desc: "Frontier literary & musical curation",
+  },
+  {
+    id: "claude-fable-5",
+    label: "Claude Fable 5 ($0.65/M in · 35% off)",
+    desc: "Fast creative arrangement specialist",
+  },
+  {
+    id: "deepseek-v4.1-flash",
+    label: "DeepSeek V4.1 Flash ($0.14/M in · 50% off)",
+    desc: "Ultra-low-cost, high-throughput reasoning",
+  },
+  {
+    id: "gemini-3.8-flash",
+    label: "Gemini 3.8 Flash ($0.33/M in · 35% off)",
+    desc: "Fast multimodal & structured output",
+  },
+  {
+    id: "gemini-2.5-flash",
+    label: "Gemini 2.5 Flash ($0.195/M in · 35% off)",
+    desc: "Reliable low-cost workhorse",
+  },
+  {
+    id: "gpt-6-sol",
+    label: "GPT-6 Sol ($0.98/M in · 35% off)",
+    desc: "Next-generation frontier reasoning",
+  },
+  {
+    id: "gpt-6-astra",
+    label: "GPT-6 Astra ($1.63/M in · 35% off)",
+    desc: "Next-generation high-throughput specialist",
+  },
+  {
+    id: "gpt-5.6-sol",
+    label: "GPT-5.6 Sol ($0.40/M in · 60% off)",
+    desc: "Balanced creative & technical planning (60% off)",
+  },
+  {
+    id: "glm-5.3",
+    label: "GLM 5.3 ($0.36/M in · 50% off)",
+    desc: "Strong structured output at 50% discount",
+  },
+  {
+    id: "qwen3.8-max",
+    label: "Qwen 3.8 Max ($0.78/M in · 35% off)",
+    desc: "Large-scale reasoning & tool calling",
+  },
+  {
+    id: "qwen3-coder-next",
+    label: "Qwen3 Coder Next ($0.07/M in · 42% off)",
+    desc: "Ultra-fast structured JSON & tool execution",
+  },
+  {
+    id: "grok-4.6",
+    label: "Grok 4.6 ($1.95/M in · 35% off)",
+    desc: "High-capability frontier reasoning",
+  },
+  {
+    id: "kimi-k3",
+    label: "Kimi K3 ($0.45/M in · 36% off)",
+    desc: "Long-context planning & synthesis",
+  },
+] as const;
+
 export function getDefaultModelForProvider(provider: ProviderId) {
-  return provider === "gemini"
-    ? GEMINI_MODELS[0].id
-    : "google/gemini-3.1-pro-preview";
+  if (provider === "gemini") return GEMINI_MODELS[0].id;
+  if (provider === "cheaper-inference") return CHEAPER_INFERENCE_MODELS[0].id;
+  return "google/gemini-3.1-pro-preview";
 }
 
 const ANALYSIS_MODES = [
@@ -226,6 +497,12 @@ export default function ConfigPanel({
     "idle" | "checking" | "available" | "error"
   >("idle");
   const [preflightMessage, setPreflightMessage] = useState("");
+  const [liveCiModels, setLiveCiModels] = useState<
+    Array<{ id: string; label: string }>
+  >([]);
+  const [ciCatalogState, setCiCatalogState] = useState<
+    "idle" | "loading" | "loaded" | "error"
+  >("idle");
   const [tasteStatus, setTasteStatus] = useState<{
     model: MedleyPreferenceModel;
     totalEventCount: number;
@@ -325,11 +602,157 @@ export default function ConfigPanel({
     const next = { ...local, ...partial };
     setLocal(next);
   };
-  const saveChanges = () => {
-    onUpdate(local);
+  const saveChanges = async () => {
+    let nextConfig = { ...local };
+    const typedCiKey = (local.cheaperInferenceApiKey ?? "").trim();
+    if (typedCiKey && typedCiKey !== SERVER_MANAGED_API_KEY) {
+      try {
+        const response = await fetch("/api/config/cheaper-inference-key", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: typedCiKey }),
+        });
+        if (response.ok) {
+          nextConfig = {
+            ...nextConfig,
+            cheaperInferenceApiKey: SERVER_MANAGED_API_KEY,
+          };
+        }
+      } catch {}
+    }
+    const typedOrKey = local.openrouterApiKey.trim();
+    if (typedOrKey && typedOrKey !== SERVER_MANAGED_API_KEY) {
+      try {
+        const response = await fetch("/api/config/openrouter-key", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: typedOrKey }),
+        });
+        if (response.ok) {
+          nextConfig = {
+            ...nextConfig,
+            openrouterApiKey: SERVER_MANAGED_API_KEY,
+          };
+        }
+      } catch {}
+    }
+    try {
+      await fetch("/api/config/ui", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...nextConfig,
+          geminiApiKey: "",
+          openrouterApiKey: "",
+          cheaperInferenceApiKey: "",
+        }),
+      });
+    } catch {}
+    onUpdate(nextConfig);
     onClose();
   };
   const selectedTracks = library.filter((track) => selectedTrackIds.includes(track.id));
+
+  const activeCloudProvider: ProviderId =
+    local.modelMode === "automatic"
+      ? local.provider === "cheaper-inference"
+        ? "cheaper-inference"
+        : "openrouter"
+      : local.provider;
+
+  const mergedCheaperInferenceModels = [
+    ...CHEAPER_INFERENCE_MODELS,
+    ...liveCiModels.filter(
+      (liveModel) =>
+        !CHEAPER_INFERENCE_MODELS.some((preset) => preset.id === liveModel.id),
+    ),
+  ];
+
+  const currentCheaperInferenceTaskModels: CheaperInferenceTaskModels = {
+    ...CHEAPER_INFERENCE_TIER_PRESETS["best-overall"].models,
+    ...(local.cheaperInferenceTaskModels ?? {}),
+  };
+  const currentCheaperInferenceTier: CheaperInferenceTierPreset =
+    local.cheaperInferenceTierPreset ??
+    detectCheaperInferenceTier(currentCheaperInferenceTaskModels);
+
+  const applyCheaperInferenceTierPreset = (
+    presetId: Exclude<CheaperInferenceTierPreset, "custom">,
+  ) => {
+    const preset = CHEAPER_INFERENCE_TIER_PRESETS[presetId];
+    const nextTaskModels = { ...preset.models };
+    update({
+      cheaperInferenceTierPreset: presetId,
+      cheaperInferenceTaskModels: nextTaskModels,
+      automaticCheaperInferenceModel: nextTaskModels.arrangement,
+      model:
+        local.modelMode === "manual"
+          ? nextTaskModels.manual
+          : nextTaskModels.arrangement,
+    });
+  };
+
+  const updateCheaperInferenceTaskModel = (
+    taskKey: keyof CheaperInferenceTaskModels,
+    rawModelId: string,
+  ) => {
+    const nextTaskModels: CheaperInferenceTaskModels = {
+      ...currentCheaperInferenceTaskModels,
+      [taskKey]: rawModelId,
+    };
+    const detectedTier = detectCheaperInferenceTier(nextTaskModels);
+    const nextPartial: Partial<MedleyConfig> = {
+      cheaperInferenceTaskModels: nextTaskModels,
+      cheaperInferenceTierPreset: detectedTier,
+    };
+    if (taskKey === "arrangement") {
+      nextPartial.automaticCheaperInferenceModel = rawModelId;
+      if (local.modelMode === "automatic") {
+        nextPartial.model = rawModelId;
+      }
+    }
+    if (taskKey === "manual" && local.modelMode === "manual") {
+      nextPartial.model = rawModelId;
+    }
+    update(nextPartial);
+  };
+
+  const loadLiveCheaperInferenceModels = async () => {
+    setCiCatalogState("loading");
+    try {
+      const typedKey = (local.cheaperInferenceApiKey ?? "").trim();
+      const headers: Record<string, string> = {};
+      if (typedKey && typedKey !== SERVER_MANAGED_API_KEY) {
+        headers["x-cheaper-inference-key"] = typedKey;
+      }
+      const response = await fetch("/api/provider/cheaper-inference/models", {
+        headers,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Could not load CheaperInference models");
+      }
+      const rawList = Array.isArray(data.models)
+        ? data.models
+        : Array.isArray(data.data)
+          ? data.data
+          : [];
+      const models = rawList
+        .map((entry: any) =>
+          typeof entry === "string"
+            ? entry.trim()
+            : typeof entry?.id === "string"
+              ? entry.id.trim()
+              : "",
+        )
+        .filter(Boolean)
+        .map((id: string) => ({ id, label: `${id} (Live Catalog)` }));
+      setLiveCiModels(models);
+      setCiCatalogState("loaded");
+    } catch {
+      setCiCatalogState("error");
+    }
+  };
 
   const saveOpenRouterKey = async () => {
     const apiKey = local.openrouterApiKey.trim();
@@ -344,14 +767,65 @@ export default function ConfigPanel({
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not save API key");
-      const credentialConfig = {
-        ...config,
+      const credentialConfig: MedleyConfig = {
+        ...local,
         openrouterApiKey: SERVER_MANAGED_API_KEY,
       };
+      fetch("/api/config/ui", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...credentialConfig,
+          geminiApiKey: "",
+          openrouterApiKey: "",
+          cheaperInferenceApiKey: "",
+        }),
+      }).catch(() => {});
       onUpdate(credentialConfig);
       setLocal((current) => ({
         ...current,
         openrouterApiKey: SERVER_MANAGED_API_KEY,
+      }));
+      setKeySaveState("saved");
+    } catch (error: any) {
+      setKeySaveError(error.message || "Could not save API key");
+      setKeySaveState("error");
+    }
+  };
+
+  const saveCheaperInferenceKey = async () => {
+    const apiKey = (local.cheaperInferenceApiKey ?? "").trim();
+    if (!apiKey || apiKey === SERVER_MANAGED_API_KEY) return;
+    setKeySaveState("saving");
+    setKeySaveError("");
+    try {
+      const response = await fetch("/api/config/cheaper-inference-key", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not save API key");
+      const credentialConfig: MedleyConfig = {
+        ...local,
+        provider: "cheaper-inference",
+        cheaperInferenceApiKey: SERVER_MANAGED_API_KEY,
+      };
+      fetch("/api/config/ui", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...credentialConfig,
+          geminiApiKey: "",
+          openrouterApiKey: "",
+          cheaperInferenceApiKey: "",
+        }),
+      }).catch(() => {});
+      onUpdate(credentialConfig);
+      setLocal((current) => ({
+        ...current,
+        provider: "cheaper-inference",
+        cheaperInferenceApiKey: SERVER_MANAGED_API_KEY,
       }));
       setKeySaveState("saved");
     } catch (error: any) {
@@ -371,6 +845,30 @@ export default function ConfigPanel({
       if (!response.ok) throw new Error(data.error || "Connection check failed");
       setPreflightState("available");
       setPreflightMessage(`Connected to ${data.model} in ${data.latencyMs} ms.`);
+    } catch (error: any) {
+      setPreflightState("error");
+      setPreflightMessage(error.message || "Connection check failed");
+    }
+  };
+
+  const testCheaperInferenceConnection = async () => {
+    setPreflightState("checking");
+    setPreflightMessage("");
+    try {
+      const response = await fetch("/api/provider/cheaper-inference/preflight", {
+        method: "POST",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Connection check failed");
+      setPreflightState("available");
+      const countSuffix =
+        typeof data.availableModelCount === "number"
+          ? ` (${data.availableModelCount} models available)`
+          : "";
+      setPreflightMessage(
+        `Connected to ${data.model} in ${data.latencyMs} ms${countSuffix}.`,
+      );
+      void loadLiveCheaperInferenceModels();
     } catch (error: any) {
       setPreflightState("error");
       setPreflightMessage(error.message || "Connection check failed");
@@ -460,8 +958,15 @@ export default function ConfigPanel({
               onClick={() =>
                 update({
                   modelMode: "automatic",
-                  provider: "openrouter",
-                  model: "google/gemini-3.1-pro-preview",
+                  provider:
+                    local.provider === "cheaper-inference"
+                      ? "cheaper-inference"
+                      : "openrouter",
+                  model:
+                    local.provider === "cheaper-inference"
+                      ? local.automaticCheaperInferenceModel ||
+                        getDefaultModelForProvider("cheaper-inference")
+                      : "google/gemini-3.1-pro-preview",
                   audioAnalysisMode: "local",
                   manualCapabilityMode: "contained",
                 })
@@ -477,9 +982,12 @@ export default function ConfigPanel({
               Automatic Specialist Team
             </div>
             <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
-              Audio analysis and rendering stay local. OpenRouter chooses among
-              locally measured arrangements and reviews only rendered draft
-              audio.
+              Audio analysis and rendering stay local.{" "}
+              {activeCloudProvider === "cheaper-inference"
+                ? "CheaperInference"
+                : "OpenRouter"}{" "}
+              chooses among locally measured arrangements and reviews only
+              rendered draft audio.
             </p>
             <button
               type="button"
@@ -521,6 +1029,30 @@ export default function ConfigPanel({
                 <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Treats your selection as a pool, chooses the strongest musical subset, and aims for three distinct drafts.</span>
               </button>
             </div>
+
+            {selectedTracks.length > 1 && (
+              <label className="mt-3 block text-xs text-[var(--text-secondary)]">
+                Start the medley with
+                <select
+                  aria-label="Song to start the medley with"
+                  value={
+                    selectedTracks.some((track) => track.id === local.openingTrackId)
+                      ? (local.openingTrackId as string)
+                      : ""
+                  }
+                  onChange={(event) => update({ openingTrackId: event.target.value || null })}
+                  className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-[var(--surface-base)] px-3 text-sm text-[var(--text-primary)] focus:border-white/40 focus:outline-none"
+                >
+                  <option value="">Let the app decide (recommended)</option>
+                  {selectedTracks.map((track) => (
+                    <option key={track.id} value={track.id}>{track.originalName}</option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-[11px] leading-4 text-[var(--text-muted)]">
+                  Every draft will open with this song. If the app can't build a good medley that way, it will tell you instead of changing your choice.
+                </span>
+              </label>
+            )}
 
             {local.automaticStrategy === "ai-best-mix" && (
               <div className="mt-3 rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.035] p-4">
@@ -585,88 +1117,162 @@ export default function ConfigPanel({
             <div className="text-[10px] uppercase tracking-widest text-[#777] font-semibold mb-2">
               Model provider
             </div>
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Model provider">
-              {(["gemini", "openrouter"] as const).map((provider) => (
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Model provider">
+              {(["gemini", "openrouter", "cheaper-inference"] as const).map((provider) => (
                 <button
                   key={provider}
                   type="button"
                   aria-pressed={local.provider === provider}
-                  onClick={() => update({ provider, model: getDefaultModelForProvider(provider) })}
+                  onClick={() =>
+                    update({
+                      provider,
+                      model:
+                        provider === "cheaper-inference"
+                          ? currentCheaperInferenceTaskModels.manual ||
+                            getDefaultModelForProvider("cheaper-inference")
+                          : getDefaultModelForProvider(provider),
+                    })
+                  }
                   className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${local.provider === provider ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
                 >
-                  {provider === "gemini" ? "Google Gemini" : "OpenRouter"}
+                  {provider === "gemini"
+                    ? "Google Gemini"
+                    : provider === "cheaper-inference"
+                      ? "CheaperInference"
+                      : "OpenRouter"}
                 </button>
               ))}
             </div>
-            <label htmlFor="config-model" className="block mt-3 text-xs text-[var(--text-secondary)] mb-1">
-              Model
-            </label>
+            <div className="mt-3 flex items-center justify-between mb-1">
+              <label htmlFor="config-model" className="block text-xs text-[var(--text-secondary)]">
+                Model
+              </label>
+              {local.provider === "cheaper-inference" && (
+                <button
+                  type="button"
+                  onClick={loadLiveCheaperInferenceModels}
+                  disabled={ciCatalogState === "loading"}
+                  className="text-[11px] text-[var(--signal-creative)] hover:underline disabled:opacity-50"
+                >
+                  {ciCatalogState === "loading"
+                    ? "Loading catalog…"
+                    : ciCatalogState === "loaded"
+                      ? `Live catalog (${liveCiModels.length})`
+                      : "Load live /v1/models catalog"}
+                </button>
+              )}
+            </div>
             <select
               id="config-model"
               value={local.model}
-              onChange={(event) => update({ model: event.target.value })}
+              onChange={(event) => {
+                if (local.provider === "cheaper-inference") {
+                  updateCheaperInferenceTaskModel("manual", event.target.value);
+                } else {
+                  update({ model: event.target.value });
+                }
+              }}
               className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 text-sm text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
             >
-              {(local.provider === "gemini" ? GEMINI_MODELS : OPENROUTER_MODELS).map((model) => (
+              {(local.provider === "gemini"
+                ? GEMINI_MODELS
+                : local.provider === "cheaper-inference"
+                  ? mergedCheaperInferenceModels
+                  : OPENROUTER_MODELS
+              ).map((model) => (
                 <option key={model.id} value={model.id}>{model.label}</option>
               ))}
             </select>
+            {local.provider === "cheaper-inference" && (
+              <div className="mt-2">
+                <label htmlFor="config-custom-ci-model" className="block text-[11px] text-[var(--text-muted)] mb-1">
+                  Or enter any CheaperInference model ID (e.g., deepseek-v3.2, gpt-5.4, claude-opus-4-6)
+                </label>
+                <input
+                  id="config-custom-ci-model"
+                  type="text"
+                  value={local.model}
+                  onChange={(event) =>
+                    updateCheaperInferenceTaskModel("manual", event.target.value)
+                  }
+                  placeholder="gpt-5.4"
+                  className="w-full min-h-11 bg-[var(--surface-base)] border border-white/15 rounded-lg px-3 text-xs text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
         )}
 
         <div className="mb-5">
           <label htmlFor="config-api-key" className="block text-[11px] uppercase tracking-widest text-[#999] mb-2 font-semibold">
-            {local.modelMode === "automatic" || local.provider === "openrouter"
-              ? "OpenRouter API Key"
-              : "Gemini API Key"}
+            {activeCloudProvider === "cheaper-inference"
+              ? "CheaperInference API Key"
+              : activeCloudProvider === "openrouter"
+                ? "OpenRouter API Key"
+                : "Gemini API Key"}
           </label>
           <input
             id="config-api-key"
             type="password"
             value={
-              local.modelMode === "automatic" || local.provider === "openrouter"
-                ? local.openrouterApiKey === SERVER_MANAGED_API_KEY
+              activeCloudProvider === "cheaper-inference"
+                ? local.cheaperInferenceApiKey === SERVER_MANAGED_API_KEY
                   ? ""
-                  : local.openrouterApiKey
-                : local.geminiApiKey === SERVER_MANAGED_API_KEY
-                  ? ""
-                  : local.geminiApiKey
+                  : local.cheaperInferenceApiKey ?? ""
+                : activeCloudProvider === "openrouter"
+                  ? local.openrouterApiKey === SERVER_MANAGED_API_KEY
+                    ? ""
+                    : local.openrouterApiKey
+                  : local.geminiApiKey === SERVER_MANAGED_API_KEY
+                    ? ""
+                    : local.geminiApiKey
             }
             onChange={(e) =>
               update(
-                local.modelMode === "automatic" ||
-                  local.provider === "openrouter"
-                  ? { openrouterApiKey: e.target.value }
-                  : { geminiApiKey: e.target.value },
+                activeCloudProvider === "cheaper-inference"
+                  ? { cheaperInferenceApiKey: e.target.value }
+                  : activeCloudProvider === "openrouter"
+                    ? { openrouterApiKey: e.target.value }
+                    : { geminiApiKey: e.target.value },
               )
             }
             placeholder={
-              local.modelMode === "automatic" || local.provider === "openrouter"
-                ? "sk-or-v1-..."
-                : "AIza..."
+              activeCloudProvider === "cheaper-inference"
+                ? "ci_live_..."
+                : activeCloudProvider === "openrouter"
+                  ? "sk-or-v1-..."
+                  : "AIza..."
             }
             className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
           />
           <div className="mt-1 text-xs text-[var(--text-muted)]">
             API keys are kept in memory for this run and are not saved to browser storage.
-            {(local.modelMode === "automatic" || local.provider === "openrouter"
-              ? local.openrouterApiKey
-              : local.geminiApiKey) === SERVER_MANAGED_API_KEY
+            {(activeCloudProvider === "cheaper-inference"
+              ? local.cheaperInferenceApiKey
+              : activeCloudProvider === "openrouter"
+                ? local.openrouterApiKey
+                : local.geminiApiKey) === SERVER_MANAGED_API_KEY
               ? " A server-managed credential is available."
               : ""}
           </div>
-          {(local.modelMode === "automatic" ||
-            (local.modelMode === "manual" &&
-              local.provider === "openrouter")) && (
+          {(activeCloudProvider === "openrouter" ||
+            activeCloudProvider === "cheaper-inference") && (
             <>
             <div className="mt-2 flex items-center gap-3">
               <button
                 type="button"
-                onClick={saveOpenRouterKey}
+                onClick={
+                  activeCloudProvider === "cheaper-inference"
+                    ? saveCheaperInferenceKey
+                    : saveOpenRouterKey
+                }
                 disabled={
                   keySaveState === "saving" ||
-                  !local.openrouterApiKey ||
-                  local.openrouterApiKey === SERVER_MANAGED_API_KEY
+                  (activeCloudProvider === "cheaper-inference"
+                    ? !local.cheaperInferenceApiKey ||
+                      local.cheaperInferenceApiKey === SERVER_MANAGED_API_KEY
+                    : !local.openrouterApiKey ||
+                      local.openrouterApiKey === SERVER_MANAGED_API_KEY)
                 }
                 className="min-h-11 px-3 rounded-lg border border-[var(--signal-creative)]/35 bg-[var(--signal-creative)]/5 text-xs font-semibold text-[var(--signal-creative)] hover:text-white hover:border-[var(--signal-creative)]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
@@ -674,10 +1280,16 @@ export default function ConfigPanel({
               </button>
               <button
                 type="button"
-                onClick={testOpenRouterConnection}
+                onClick={
+                  activeCloudProvider === "cheaper-inference"
+                    ? testCheaperInferenceConnection
+                    : testOpenRouterConnection
+                }
                 disabled={
                   preflightState === "checking" ||
-                  local.openrouterApiKey !== SERVER_MANAGED_API_KEY
+                  (activeCloudProvider === "cheaper-inference"
+                    ? local.cheaperInferenceApiKey !== SERVER_MANAGED_API_KEY
+                    : local.openrouterApiKey !== SERVER_MANAGED_API_KEY)
                 }
                 className="min-h-11 px-3 rounded-lg border border-[var(--signal-verified)]/35 bg-[var(--signal-verified)]/5 text-xs font-semibold text-[var(--signal-verified)] hover:text-white hover:border-[var(--signal-verified)]/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
@@ -693,7 +1305,9 @@ export default function ConfigPanel({
                   : keySaveError || preflightMessage}
               </span>
             </div>
-            {local.openrouterApiKey !== SERVER_MANAGED_API_KEY && (
+            {(activeCloudProvider === "cheaper-inference"
+              ? local.cheaperInferenceApiKey !== SERVER_MANAGED_API_KEY
+              : local.openrouterApiKey !== SERVER_MANAGED_API_KEY) && (
               <p className="mt-1 text-xs text-[var(--text-muted)]">
                 Save the key on this computer before running the server-managed connection check.
               </p>
@@ -702,29 +1316,238 @@ export default function ConfigPanel({
           )}
         </div>
 
-        {local.modelMode === "automatic" && (
+        {(local.modelMode === "automatic" || activeCloudProvider === "cheaper-inference") && (
           <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
             <div className="text-sm font-semibold text-[var(--text-primary)]">
-              Arrangement model
+              {local.modelMode === "automatic"
+                ? "Arrangement & Specialist Models"
+                : "CheaperInference Task Model Presets"}
             </div>
             <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
-              Automatic sends constrained arrangement and rendered-draft review
-              requests through OpenRouter. Rendering and source analysis remain
-              local.
+              {local.modelMode === "automatic" ? (
+                <>
+                  Automatic sends constrained arrangement and rendered-draft review
+                  requests through{" "}
+                  {activeCloudProvider === "cheaper-inference"
+                    ? "CheaperInference (api.cheaperinference.com/v1)"
+                    : "OpenRouter"}
+                  . Rendering and source analysis remain local.
+                </>
+              ) : (
+                "Auto-select a recommended CheaperInference tier preset across all 5 app tasks, or customize any task individually."
+              )}
             </p>
-            <label htmlFor="automatic-openrouter-fallback-model" className="block mt-3 text-xs text-[var(--text-secondary)] mb-1">
-              OpenRouter model
-            </label>
-            <select
-              id="automatic-openrouter-fallback-model"
-              value={local.automaticOpenRouterFallbackModel ?? getDefaultModelForProvider("openrouter")}
-              onChange={(event) => update({ automaticOpenRouterFallbackModel: event.target.value })}
-              className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 text-sm text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
-            >
-              {OPENROUTER_MODELS.map((model) => (
-                <option key={model.id} value={model.id}>{model.label}</option>
-              ))}
-            </select>
+            {local.modelMode === "automatic" && (
+              <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Automatic cloud gateway">
+                <button
+                  type="button"
+                  aria-pressed={activeCloudProvider === "openrouter"}
+                  onClick={() =>
+                    update({
+                      provider: "openrouter",
+                      model:
+                        local.automaticOpenRouterFallbackModel ||
+                        getDefaultModelForProvider("openrouter"),
+                    })
+                  }
+                  className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${activeCloudProvider === "openrouter" ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
+                >
+                  OpenRouter Gateway
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeCloudProvider === "cheaper-inference"}
+                  onClick={() =>
+                    update({
+                      provider: "cheaper-inference",
+                      model:
+                        currentCheaperInferenceTaskModels.arrangement ||
+                        local.automaticCheaperInferenceModel ||
+                        getDefaultModelForProvider("cheaper-inference"),
+                    })
+                  }
+                  className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${activeCloudProvider === "cheaper-inference" ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
+                >
+                  CheaperInference (80% Off)
+                </button>
+              </div>
+            )}
+            {activeCloudProvider === "cheaper-inference" ? (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      Auto-Select Model Tier Preset
+                    </span>
+                    <div className="flex items-center gap-3">
+                      {currentCheaperInferenceTier === "custom" && (
+                        <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                          Custom Per-Task Mix
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={loadLiveCheaperInferenceModels}
+                        disabled={ciCatalogState === "loading"}
+                        className="text-[11px] text-[var(--signal-creative)] hover:underline disabled:opacity-50"
+                      >
+                        {ciCatalogState === "loading"
+                          ? "Loading catalog…"
+                          : ciCatalogState === "loaded"
+                            ? `Live catalog (${liveCiModels.length})`
+                            : "Load live /v1/models catalog"}
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                    role="group"
+                    aria-label="CheaperInference tier presets"
+                  >
+                    {(
+                      Object.values(CHEAPER_INFERENCE_TIER_PRESETS) as Array<
+                        (typeof CHEAPER_INFERENCE_TIER_PRESETS)[Exclude<
+                          CheaperInferenceTierPreset,
+                          "custom"
+                        >]
+                      >
+                    ).map((preset) => {
+                      const isSelected = currentCheaperInferenceTier === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => applyCheaperInferenceTierPreset(preset.id)}
+                          className={`min-h-11 rounded-xl border p-3 text-left transition-all flex flex-col justify-between ${
+                            isSelected
+                              ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/10 text-white"
+                              : "border-white/12 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/30"
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span
+                                className={`text-xs font-bold ${
+                                  isSelected
+                                    ? "text-[var(--signal-creative)]"
+                                    : "text-[var(--text-primary)]"
+                                }`}
+                              >
+                                {preset.label}
+                              </span>
+                            </div>
+                            <span className="mt-1 inline-block rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                              {preset.badge}
+                            </span>
+                            <p className="mt-1.5 text-[10px] leading-4 text-[var(--text-muted)]">
+                              {preset.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-black/25 p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Per-Task Model Assignment (Editable)
+                    </div>
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      Choose from dropdown or type any custom model ID
+                    </span>
+                  </div>
+                  <div className="space-y-2.5">
+                    {CHEAPER_INFERENCE_TASK_DEFINITIONS.map((task) => {
+                      const selectedTaskModel =
+                        currentCheaperInferenceTaskModels[task.key];
+                      const hasMatchingOption = mergedCheaperInferenceModels.some(
+                        (item) => item.id === selectedTaskModel,
+                      );
+                      const selectId =
+                        task.key === "arrangement"
+                          ? "automatic-cheaper-inference-model"
+                          : `ci-task-select-${task.key}`;
+                      const inputId = `ci-task-input-${task.key}`;
+                      return (
+                        <div
+                          key={task.key}
+                          className="rounded-lg border border-white/[0.08] bg-[var(--surface-base)] p-2.5"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-2">
+                            <label
+                              htmlFor={selectId}
+                              className="text-xs font-semibold text-[var(--text-primary)]"
+                            >
+                              {task.label}
+                            </label>
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              {task.desc}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-[1.4fr_1fr] gap-2">
+                            <select
+                              id={selectId}
+                              value={selectedTaskModel}
+                              onChange={(event) =>
+                                updateCheaperInferenceTaskModel(
+                                  task.key,
+                                  event.target.value,
+                                )
+                              }
+                              className="w-full min-h-11 bg-black/40 border border-white/15 rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
+                            >
+                              {!hasMatchingOption && selectedTaskModel && (
+                                <option value={selectedTaskModel}>
+                                  {selectedTaskModel} (Custom)
+                                </option>
+                              )}
+                              {mergedCheaperInferenceModels.map((model) => (
+                                <option key={model.id} value={model.id}>
+                                  {model.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              id={inputId}
+                              type="text"
+                              aria-label={`${task.label} custom model ID`}
+                              value={selectedTaskModel}
+                              onChange={(event) =>
+                                updateCheaperInferenceTaskModel(
+                                  task.key,
+                                  event.target.value,
+                                )
+                              }
+                              placeholder="Custom model ID..."
+                              className="w-full min-h-11 bg-black/40 border border-white/15 rounded-lg px-2.5 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <label htmlFor="automatic-openrouter-fallback-model" className="block mt-3 text-xs text-[var(--text-secondary)] mb-1">
+                  OpenRouter model
+                </label>
+                <select
+                  id="automatic-openrouter-fallback-model"
+                  value={local.automaticOpenRouterFallbackModel ?? getDefaultModelForProvider("openrouter")}
+                  onChange={(event) => update({ automaticOpenRouterFallbackModel: event.target.value })}
+                  className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 text-sm text-[var(--text-primary)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
+                >
+                  {OPENROUTER_MODELS.map((model) => (
+                    <option key={model.id} value={model.id}>{model.label}</option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
         )}
 

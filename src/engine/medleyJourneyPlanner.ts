@@ -541,6 +541,22 @@ type BeamState = {
   partialScore: number;
 };
 
+/**
+ * The song the user asked the medley to start with, if it is one of the
+ * design's tracks. The server only keeps this value when it names a selected
+ * track, but it is re-checked here so a stale value can never hide the pool.
+ */
+export function getRequestedOpeningTrackId(
+  design: Pick<MedleyDesignPayload, "tracks" | "userConstraints">,
+  allowedTrackIds?: readonly string[],
+): string | null {
+  const requested = design.userConstraints?.openingTrackId;
+  if (typeof requested !== "string" || !requested) return null;
+  if (!design.tracks.some((track) => track.trackId === requested)) return null;
+  if (allowedTrackIds && !allowedTrackIds.includes(requested)) return null;
+  return requested;
+}
+
 export function planGlobalTrackJourneys(
   design: MedleyDesignPayload,
   input: {
@@ -563,9 +579,13 @@ export function planGlobalTrackJourneys(
   if (trackIds.length < 2) return [];
   const priorities = input.trackPriorities ?? {};
   const preferenceModel = input.preferenceModel ?? design.preferenceModel;
+  // A user-chosen opening song is a hard rule: every journey starts with it,
+  // and it can never be left out of a curated pool.
+  const openingTrackId = getRequestedOpeningTrackId(design, trackIds);
   const mustIds = new Set(
     trackIds.filter((trackId) => priorities[trackId] === "must"),
   );
+  if (openingTrackId) mustIds.add(openingTrackId);
   const minimumTracks = Math.max(
     2,
     Math.min(trackIds.length, Math.round(input.minimumTracks)),
@@ -613,7 +633,7 @@ export function planGlobalTrackJourneys(
   const completed: GlobalTrackJourney[] = [];
   for (const objective of objectives) {
     const edges = byObjective.get(objective)!;
-    let beam: BeamState[] = trackIds.map((trackId) => ({
+    let beam: BeamState[] = (openingTrackId ? [openingTrackId] : trackIds).map((trackId) => ({
       orderedTrackIds: [trackId],
       transitions: [],
       partialScore:
@@ -671,30 +691,28 @@ export function planGlobalTrackJourneys(
           });
         }
       }
+      const beamSeen = new Set<string>();
       beam = expanded
         .sort((left, right) => right.partialScore - left.partialScore)
-        .filter(
-          (state, index, all) =>
-            all.findIndex(
-              (other) =>
-                other.orderedTrackIds.join("\u0000") ===
-                state.orderedTrackIds.join("\u0000"),
-            ) === index,
-        )
+        .filter((state) => {
+          const sig = state.orderedTrackIds.join("\u0000");
+          if (beamSeen.has(sig)) return false;
+          beamSeen.add(sig);
+          return true;
+        })
         .slice(0, beamWidth);
     }
   }
 
+  const uniqueSeen = new Set<string>();
   const unique = completed
     .sort((left, right) => right.score.overall - left.score.overall)
-    .filter(
-      (journey, index, all) =>
-        all.findIndex(
-          (other) =>
-            other.orderedTrackIds.join("\u0000") ===
-            journey.orderedTrackIds.join("\u0000"),
-        ) === index,
-    );
+    .filter((journey) => {
+      const sig = journey.orderedTrackIds.join("\u0000");
+      if (uniqueSeen.has(sig)) return false;
+      uniqueSeen.add(sig);
+      return true;
+    });
   if (!unique.length) return [];
 
   const selected: GlobalTrackJourney[] = [];

@@ -5,13 +5,12 @@ import {
 } from "./medleyPreferences";
 
 export const SPECIALIST_MODELS = {
-  // Automatic v4 calls Gemini directly. These are deliberately not OpenRouter
-  // aliases: the audio-review path uses Gemini's Files API through the local
-  // server, keeping credentials out of the browser and avoiding an
-  // intermediary's multimodal compatibility layer.
+  // Legacy role roster. Automatic v4 text decisions go through the configured
+  // text provider; its audio listening review always goes through OpenRouter
+  // (see AUTOMATIC_OPENROUTER_MODELS). v4 has no provider-backed production role.
   context: "gemini-3.1-pro-preview",
   arrangement: "gemini-3.1-pro-preview",
-  production: "gemini-3.5-flash",
+  production: "gemini-3.8-flash",
 } as const;
 
 export type SpecialistRole = keyof typeof SPECIALIST_MODELS;
@@ -410,6 +409,8 @@ export type AutomaticWorkflowCheckpoint = z.infer<
 
 export type SpecialistContext = {
   trackIds: Set<string>;
+  /** Song the user chose to start the medley with, when they chose one. */
+  openingTrackId?: string;
   sectionsById: Map<
     string,
     { trackId: string; startSec: number; endSec: number }
@@ -697,6 +698,14 @@ export function validateArrangementContext(
   }
   if (ordered.size !== plan.orderedTrackIds.length) {
     errors.push("orderedTrackIds: Duplicate tracks are not allowed");
+  }
+  if (
+    context.openingTrackId &&
+    plan.orderedTrackIds[0] !== context.openingTrackId
+  ) {
+    errors.push(
+      "orderedTrackIds[0]: The medley must start with the song the user chose",
+    );
   }
   if (plan.transitions.length !== plan.orderedTrackIds.length - 1) {
     errors.push(

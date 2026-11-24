@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {
   GeminiAudioReviewError,
+  OpenRouterAudioReviewError,
+  assertAudioReachedProvider,
+  readOpenRouterAudioUsage,
   reviewCandidateAudioWithOpenRouter,
   reviewCandidateAudioWithGemini,
   toQualityReviewFromAudioDecision,
@@ -127,6 +130,7 @@ await assert.rejects(
     delay: async () => {},
   }),
   GeminiAudioReviewError,
+  OpenRouterAudioReviewError,
 );
 
 let openRouterRequest: any = null;
@@ -197,5 +201,87 @@ await assert.rejects(
   /invalid structured result/,
   "The reviewer must not choose a correction preset the server did not offer",
 );
+
+
+// An empty model answer is retried exactly once, reusing the same request.
+{
+  const goodArguments = JSON.stringify({
+    approved: true,
+    emotionalArc: 80,
+    transitionSmoothness: 82,
+    performerIdentity: 78,
+    overallScore: 81,
+    blockingIssues: [],
+    warnings: [],
+    corrections: [],
+  });
+  const base = {
+    model: "google/gemini-3.8-flash",
+    candidate,
+    candidateFilePath: "C:\\isolated\\candidate-001.mp3",
+    transitions,
+    mode: "whole_mix" as const,
+  };
+
+  let reads = 0;
+  let calls = 0;
+  const recovered = await reviewCandidateAudioWithOpenRouter({
+    ...base,
+    readAudio: async () => { reads += 1; return new Uint8Array([1, 2, 3]); },
+    request: async () => {
+      calls += 1;
+      return calls === 1
+        ? { choices: [{ message: { content: null, tool_calls: undefined } }] }
+        : { choices: [{ message: { tool_calls: [{ function: { name: "submit_audio_review", arguments: goodArguments } }] } }] };
+    },
+  });
+  assert.equal(recovered.approved, true);
+  assert.equal(calls, 2, "one retry after an empty answer");
+  assert.equal(reads, 1, "the audio is read and encoded only once");
+
+  let emptyCalls = 0;
+  await assert.rejects(
+    () => reviewCandidateAudioWithOpenRouter({
+      ...base,
+      readAudio: async () => new Uint8Array([1, 2, 3]),
+      request: async () => { emptyCalls += 1; return { choices: [{ message: { content: null } }] }; },
+    }),
+    /no matching tool call/,
+  );
+  assert.equal(emptyCalls, 2, "never more than one retry");
+
+  let httpCalls = 0;
+  await assert.rejects(
+    () => reviewCandidateAudioWithOpenRouter({
+      ...base,
+      readAudio: async () => new Uint8Array([1, 2, 3]),
+      request: async () => { httpCalls += 1; throw new OpenRouterAudioReviewError("OpenRouter audio review failed (503): busy"); },
+    }),
+    /failed \(503\)/,
+  );
+  assert.equal(httpCalls, 1, "HTTP failures are not retried here");
+}
+
+// ---- Proof that audio really reached the model ----
+{
+  const full = readOpenRouterAudioUsage({ usage: { prompt_tokens_details: { audio_tokens: 500 }, cost: 0.0123 } });
+  assert.deepEqual(full, { audioTokens: 500, costUsd: 0.0123 });
+  assert.doesNotThrow(() => assertAudioReachedProvider(full));
+
+  const missing = readOpenRouterAudioUsage({ usage: {} });
+  assert.deepEqual(missing, { audioTokens: null, costUsd: null });
+  assert.doesNotThrow(() => assertAudioReachedProvider(missing), "a missing count is unconfirmed, not a failure");
+
+  assert.deepEqual(readOpenRouterAudioUsage(null), { audioTokens: null, costUsd: null });
+  assert.deepEqual(readOpenRouterAudioUsage("nonsense"), { audioTokens: null, costUsd: null });
+  assert.deepEqual(
+    readOpenRouterAudioUsage({ usage: { prompt_tokens_details: { audio_tokens: "12" }, cost: Number.NaN } }),
+    { audioTokens: null, costUsd: null },
+    "non-numbers are treated as unknown",
+  );
+
+  const none = readOpenRouterAudioUsage({ usage: { prompt_tokens_details: { audio_tokens: 0 }, cost: 0.001 } });
+  assert.throws(() => assertAudioReachedProvider(none), /no audio reached the model/);
+}
 
 console.log("geminiAudioReview tests passed");

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG } from "../components/ConfigPanel";
+import {
+  CHEAPER_INFERENCE_TIER_PRESETS,
+  DEFAULT_CONFIG,
+  detectCheaperInferenceTier,
+} from "../components/ConfigPanel";
 import {
   getDefaultModelForProvider,
   getStartConfigurationError,
@@ -107,5 +111,65 @@ assert.equal(
   normalizeProviderModel("gemini", "custom/vendor-model").model,
   getDefaultModelForProvider("gemini"),
 );
+assert.equal(
+  normalizeProviderModel("cheaper-inference", "gpt-5.4").model,
+  "gpt-5.4",
+);
+assert.equal(
+  normalizeProviderModel("cheaper-inference", "deepseek-v3.2").model,
+  "deepseek-v3.2",
+);
+const ciServerManaged = migrateMedleyConfig(null, {
+  hasCheaperInferenceApiKey: true,
+});
+assert.equal(ciServerManaged.cheaperInferenceApiKey, SERVER_MANAGED_API_KEY);
+assert.equal(ciServerManaged.provider, "cheaper-inference");
+assert.equal(getStartConfigurationError(ciServerManaged), null);
+assert.equal(ciServerManaged.cheaperInferenceTierPreset, "best-overall");
+assert.deepEqual(
+  ciServerManaged.cheaperInferenceTaskModels,
+  CHEAPER_INFERENCE_TIER_PRESETS["best-overall"].models,
+);
+
+const fastBudgetConfig = migrateMedleyConfig({
+  ...DEFAULT_CONFIG,
+  provider: "cheaper-inference",
+  cheaperInferenceTierPreset: "fast-budget",
+  cheaperInferenceTaskModels:
+    CHEAPER_INFERENCE_TIER_PRESETS["fast-budget"].models,
+  automaticCheaperInferenceModel:
+    CHEAPER_INFERENCE_TIER_PRESETS["fast-budget"].models.arrangement,
+});
+assert.equal(fastBudgetConfig.cheaperInferenceTierPreset, "fast-budget");
+assert.deepEqual(
+  fastBudgetConfig.cheaperInferenceTaskModels,
+  CHEAPER_INFERENCE_TIER_PRESETS["fast-budget"].models,
+);
+
+const customTaskMix = migrateMedleyConfig({
+  ...DEFAULT_CONFIG,
+  provider: "cheaper-inference",
+  cheaperInferenceTaskModels: {
+    ...CHEAPER_INFERENCE_TIER_PRESETS["heavy-frontier"].models,
+    comparison: "qwen3-coder-next",
+  },
+  automaticCheaperInferenceModel: "gpt-6.1-sol",
+});
+assert.equal(customTaskMix.cheaperInferenceTierPreset, "custom");
+assert.equal(
+  customTaskMix.cheaperInferenceTaskModels?.comparison,
+  "qwen3-coder-next",
+);
+assert.equal(
+  detectCheaperInferenceTier(
+    CHEAPER_INFERENCE_TIER_PRESETS["heavy-frontier"].models,
+  ),
+  "heavy-frontier",
+);
+
+// The chosen opening song is kept when valid and cleared otherwise.
+assert.equal(migrateMedleyConfig({ ...DEFAULT_CONFIG, openingTrackId: " track7 " }).openingTrackId, "track7");
+assert.equal(migrateMedleyConfig({ ...DEFAULT_CONFIG, openingTrackId: 42 as any }).openingTrackId, null);
+assert.equal(migrateMedleyConfig({ ...DEFAULT_CONFIG }).openingTrackId, null);
 
 console.log("configMigration tests passed");

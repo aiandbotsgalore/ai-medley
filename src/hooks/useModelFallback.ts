@@ -43,11 +43,13 @@ export function useModelFallback(config: MedleyConfig) {
     return (
       config.provider === "gemini"
         ? [config.model, "gemini-2.5-flash", "gemini-2.5-pro"]
-        : [
-            config.model,
-            "google/gemini-2.5-flash",
-            "google/gemini-2.5-pro",
-          ]
+        : config.provider === "cheaper-inference"
+          ? [config.model, "gpt-5.4", "gpt-5-mini", "claude-sonnet-4.5"]
+          : [
+              config.model,
+              "google/gemini-2.5-flash",
+              "google/gemini-2.5-pro",
+            ]
     ).filter((m, i, arr) => arr.indexOf(m) === i);
   }, [config.provider, config.model]);
 

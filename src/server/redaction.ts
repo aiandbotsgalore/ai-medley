@@ -7,7 +7,10 @@ function redactString(value: string) {
       /((?:api[_-]?key|token|secret|password|signature|sig)=)[^&\s]+/gi,
       "$1[REDACTED]",
     )
-    .replace(/\b(?:AIza|sk-or-v1-|sk-)[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
+    .replace(
+      /\b(?:AIza|sk-or-v1-|sk-|ci_live_|ir_live_|ci_test_)[A-Za-z0-9_-]{8,}\b/g,
+      "[REDACTED]",
+    );
 }
 
 export function redactSensitive<T>(value: T, seen = new WeakSet<object>()): T {

@@ -11,6 +11,7 @@ import {
   getAutomaticProviderAttempts,
   isMaterialComparisonPlan,
   normalizeRenderFailureFeedback,
+  resolveAchievableTargetDurationSec,
   runAutomaticSpecialistWorkflow,
   scoreTransitionStyleFit,
   selectRegisteredResumeCandidate,
@@ -574,6 +575,12 @@ assert.ok(durationSearchOptions.length > 0);
 assert.ok(
   Math.abs(durationSearchOptions[0].estimatedDurationSec - 420) <= 42,
   "target-aware search must retain a complete timeline inside the ten-percent duration tolerance",
+);
+const adaptedTargetSec = resolveAchievableTargetDurationSec(design, 600, sessionId);
+assert.equal(
+  adaptedTargetSec,
+  106,
+  "when requested target duration (600s) exceeds the physical ceiling of the selected tracks, resolveAchievableTargetDurationSec must clamp to the closest valid arrangement duration",
 );
 
 function resumeCheckpoint(): AutomaticWorkflowCheckpoint {

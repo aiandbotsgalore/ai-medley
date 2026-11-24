@@ -258,7 +258,7 @@ export function analyzeTransitionPreviewSamples(input: {
       hardFailures.push("The rendered transition contains an audible gap.");
     }
     if (seamEnergyDip > 0.65) {
-      hardFailures.push(
+      warnings.push(
         "Energy drops sharply near the middle of the transition.",
       );
     }

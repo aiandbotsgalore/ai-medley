@@ -638,6 +638,30 @@ fs.writeFileSync(previewPath, "preview");
 discardAutomaticSessionFiles(root, discardSession, [previewPath]);
 assert.equal(fs.existsSync(previewPath), false);
 
+const discardDraftsSession = "discard-drafts-test";
+const discardDraftsDir = path.join(root, discardDraftsSession);
+fs.mkdirSync(discardDraftsDir, { recursive: true });
+const discardDraftPath = path.join(discardDraftsDir, "candidate-001.mp3");
+fs.writeFileSync(discardDraftPath, "draft bytes");
+registerCandidate(root, discardDraftsSession, {
+  ...recoveryCandidate,
+  arrangementVersion: 1,
+  executionVersion: 1,
+  outputPath: discardDraftPath,
+  sizeBytes: fs.statSync(discardDraftPath).size,
+  sha256: sha256File(discardDraftPath),
+});
+assert.throws(
+  () => discardAutomaticSessionFiles(root, discardDraftsSession, []),
+  /Session has rendered drafts/,
+);
+discardAutomaticSessionFiles(root, discardDraftsSession, [], {
+  allowRenderedDrafts: true,
+});
+assert.equal(fs.existsSync(discardDraftPath), false);
+assert.equal(fs.existsSync(discardDraftsDir), false);
+
+
 const legacySession = "legacy-output-test";
 const legacyDir = path.join(root, legacySession);
 fs.mkdirSync(legacyDir, { recursive: true });

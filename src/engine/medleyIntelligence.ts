@@ -507,6 +507,10 @@ function scoreHarmonicCompatibility(
   const sameRoot = semitone === 0;
   const fifth = semitone === 5 || semitone === 7;
   const relative = first.scale !== second.scale && semitone === 3;
+  const upwardModulation =
+    first.scale === second.scale &&
+    ((second.root - first.root + 12) % 12 === 1 ||
+      (second.root - first.root + 12) % 12 === 2);
   const near = semitone <= 2;
   const score = sameRoot
     ? 0.92
@@ -514,11 +518,13 @@ function scoreHarmonicCompatibility(
       ? 0.82
       : fifth
         ? 0.76
-        : near
-          ? 0.64
-          : semitone <= 4
-            ? 0.48
-            : 0.32;
+        : upwardModulation
+          ? 0.74
+          : near
+            ? 0.64
+            : semitone <= 4
+              ? 0.48
+              : 0.32;
   return {
     score,
     confidence,

@@ -529,4 +529,32 @@ assert.equal(
   2,
 );
 
+// A plan that does not start with the user's chosen song is rejected.
+{
+  const openingContext = {
+    trackIds: new Set(["a", "b"]),
+    sectionsById: new Map([
+      ["a-1", { trackId: "a", startSec: 0, endSec: 90 }],
+      ["b-1", { trackId: "b", startSec: 10, endSec: 60 }],
+    ]),
+    durationsByTrackId: new Map([["a", 120], ["b", 140]]),
+  };
+  const mustStart = "must start with the song the user chose";
+  assert.ok(
+    validateArrangementContext(plan, { ...openingContext, openingTrackId: "b" })
+      .some((error) => error.includes(mustStart)),
+    "a plan starting with a must be rejected when the user chose b",
+  );
+  assert.ok(
+    !validateArrangementContext(plan, { ...openingContext, openingTrackId: "a" })
+      .some((error) => error.includes(mustStart)),
+    "a plan starting with the chosen song passes this check",
+  );
+  assert.ok(
+    !validateArrangementContext(plan, openingContext)
+      .some((error) => error.includes(mustStart)),
+    "no choice means no opening rule",
+  );
+}
+
 console.log("specialistWorkflow tests passed");
