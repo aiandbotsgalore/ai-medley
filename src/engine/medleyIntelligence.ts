@@ -1616,6 +1616,7 @@ export function buildTrackIntelligence(input: {
     const guesses: HeuristicGuess[] = [];
     const section = sections.find((item) => item.sectionId === score.sectionId);
     if (!section) return guesses;
+    const keyFacts = score.factsUsed.slice(0, 2);
     if (score.scores.hookStrength >= 0.58)
       guesses.push({
         kind: "heuristic_guess",
@@ -1626,7 +1627,7 @@ export function buildTrackIntelligence(input: {
         confidence: score.confidence,
         reason:
           "High energy/peak section; not confirmed as chorus or true hook.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["hook_is_heuristic", "no_lyrics_available"],
       });
     if (score.scores.entryQuality >= 0.58)
@@ -1638,7 +1639,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.entryQuality,
         confidence: score.confidence,
         reason: "Good entry proxy from boundary quality and usable energy.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["entry_quality_is_heuristic"],
       });
     if (score.scores.exitQuality >= 0.58)
@@ -1650,7 +1651,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.exitQuality,
         confidence: score.confidence,
         reason: "Good exit proxy from outro/reset/low energy boundary.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["exit_quality_is_heuristic"],
       });
     if (score.scores.resetUsefulness >= 0.55)
@@ -1662,7 +1663,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.resetUsefulness,
         confidence: score.confidence,
         reason: "Low energy or silence-adjacent section can reset the medley.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: [],
       });
     if (score.scores.finalePotential >= 0.62)
@@ -1674,7 +1675,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.finalePotential,
         confidence: score.confidence,
         reason: "High energy or late-track section may work as a finale.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["finale_role_is_heuristic"],
       });
     return guesses;
@@ -2491,8 +2492,8 @@ export function buildMedleyDesignPayload(input: {
     userConstraints: input.userConstraints || {},
     tracks: input.tracks.map((track) => track.profile),
     sections: input.tracks.flatMap((track) => track.sections),
-    localFacts: input.tracks.flatMap((track) => track.localFacts),
-    heuristicGuesses: input.tracks.flatMap((track) => track.heuristicGuesses),
+    localFacts: input.tracks.flatMap((track) => track.localFacts.slice(0, 10)),
+    heuristicGuesses: input.tracks.flatMap((track) => track.heuristicGuesses.slice(0, 8)),
     sectionScores: input.tracks.flatMap((track) => track.sectionScores),
     transitionMatrixSummary: selectTransitionMatrixSummary(
       transitionMatrix,
