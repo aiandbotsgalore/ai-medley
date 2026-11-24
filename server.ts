@@ -4224,7 +4224,7 @@ app.post("/api/apply-transition", async (req, res) => {
     const filterComplex =
       `[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${fromStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.fromGainDb)}[a0];` +
       `[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${toStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.toGainDb)}[a1];` +
-      `${previewJoin};[joined]loudnorm=I=-14:TP=-1.5,alimiter=limit=0.891:level=off[out]`;
+      `${previewJoin};[joined]loudnorm=I=-14:TP=-1.0:LRA=11:linear=true:dual_mono=true,alimiter=limit=0.891:level=off[out]`;
 
     const cmd = [
       "-y",
@@ -5443,7 +5443,7 @@ app.post("/api/render-review-candidate", async (req, res) => {
 
       // SINGLE final master processing (loudnorm + limiter) applied exactly once to the end of the chain
       filterLines.push(
-        `[${currentLabel}]loudnorm=I=-14:TP=-1.5,alimiter=limit=0.891:level=off[master_out]`,
+        `[${currentLabel}]loudnorm=I=-14:TP=-1.0:LRA=11:linear=true:dual_mono=true,alimiter=limit=0.891:level=off[master_out]`,
       );
 
       const fullGraph = filterLines.join(";\n");
