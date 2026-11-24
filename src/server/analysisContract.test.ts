@@ -10,6 +10,8 @@ import {
   buildLocalAnalysisCacheKey,
   hashAnalysisSource,
   isReusableLocalAnalysis,
+  readAnalysisCache,
+  writeAnalysisCache,
 } from "./analysisContract";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "ai-medley-analysis-contract-"));
@@ -80,6 +82,19 @@ try {
       ),
     /section|NaN/,
   );
+
+  // Global analysis disk cache tests
+  assert.equal(readAnalysisCache(root, fileHash), null);
+  writeAnalysisCache(root, fileHash, {
+    analysis: valid,
+    analysisText: "test analysis text",
+    medleyIntelligence: { trackId: "test-track" },
+  });
+  const cached = readAnalysisCache(root, fileHash);
+  assert.ok(cached);
+  assert.equal(cached.analysisText, "test analysis text");
+  assert.equal(cached.medleyIntelligence.trackId, "test-track");
+  assert.equal(isReusableLocalAnalysis(cached.analysis, fileHash), true);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

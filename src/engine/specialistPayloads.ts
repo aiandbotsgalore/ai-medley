@@ -1,5 +1,6 @@
 import type { MedleyDesignPayload } from "./medleyIntelligence";
 import type { GlobalJourneyScore } from "./medleyJourneyPlanner";
+import { formatTasteProfileForPrompt } from "../types/medleyPreferences";
 import {
   specialistJsonSchemas,
   createTrackFactAuthority,
@@ -289,6 +290,7 @@ export function buildArrangementStageData(
           "The supplied options intentionally include contrasting safe musical paths; choose one coherent journey, not merely the highest individual transition score.",
         ]
       : [],
+    learnedTasteProfile: formatTasteProfileForPrompt(design.preferenceModel),
     validatedArrangementOptions: validatedOptions,
     projectBrief: {
       ...projectBrief,

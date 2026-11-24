@@ -199,6 +199,8 @@ import {
   assertValidLocalAnalysis,
   hashAnalysisSource,
   isReusableLocalAnalysis,
+  readAnalysisCache,
+  writeAnalysisCache,
 } from "./src/server/analysisContract";
 import { AnalysisJobRegistry, type AnalysisJob } from "./src/server/analysisJobRegistry";
 import {
@@ -1571,6 +1573,40 @@ function broadcastToSession(sessionId: string, event: string, data: any) {
     } catch (e) {}
   });
   if (event === "completed") sseClients[sessionId] = [];
+  if (event === "completed" || event === "error" || event === "cancelled") {
+    stopSessionHeartbeat(sessionId);
+  }
+}
+
+const activeHeartbeats = new Map<string, NodeJS.Timeout>();
+
+export function startSessionHeartbeat(
+  sessionId: string,
+  stage: string,
+  message: string,
+): () => void {
+  stopSessionHeartbeat(sessionId);
+  const startTime = Date.now();
+  const timer = setInterval(() => {
+    const elapsedSec = Math.round((Date.now() - startTime) / 1000);
+    broadcastToSession(sessionId, "heartbeat", {
+      sessionId,
+      stage,
+      elapsedSec,
+      message: `${message} (${elapsedSec}s elapsed)`,
+      timestamp: new Date().toISOString(),
+    });
+  }, 2000);
+  activeHeartbeats.set(sessionId, timer);
+  return () => stopSessionHeartbeat(sessionId);
+}
+
+export function stopSessionHeartbeat(sessionId: string): void {
+  const existing = activeHeartbeats.get(sessionId);
+  if (existing) {
+    clearInterval(existing);
+    activeHeartbeats.delete(sessionId);
+  }
 }
 
 const geminiApiKey = process.env.GEMINI_API_KEY || "";
@@ -1913,6 +1949,11 @@ app.post("/api/session/audio-review", async (req, res) => {
       const model = liveTestModel ?? (mode === "whole_mix"
         ? AUTOMATIC_OPENROUTER_MODELS.wholeMixReview
         : AUTOMATIC_OPENROUTER_MODELS.targetedReview);
+      const stopHeartbeat = startSessionHeartbeat(
+        sessionId,
+        "audio_review",
+        `OpenRouter ${model} listening review in progress`,
+      );
       const reviewStartedAt = Date.now();
       const reviewDiagnostics = {
         attempts: 0,
@@ -1920,79 +1961,84 @@ app.post("/api/session/audio-review", async (req, res) => {
         costUsd: null as number | null,
         servedModel: null as string | null,
       };
-      const decision = await reviewCandidateAudioWithOpenRouter({
-        model,
-        candidate,
-        candidateFilePath: mode === "whole_mix" ? candidatePath : undefined,
-        transitions: knownTransitions,
-        mode,
-        transitionClips: clips,
-        includeAudio: true,
-        // Sends a small in-memory listening copy; the registered file is only read.
-        readAudio: async (filePath) => {
-          if (!ffmpegPath) {
-            throw new OpenRouterAudioReviewError(
-              "Bundled FFmpeg is unavailable for AI review audio. The draft was kept for your own review.",
-            );
-          }
-          try {
-            return await encodeAudioForReview(filePath, ffmpegPath);
-          } catch (error) {
-            throw new OpenRouterAudioReviewError(
-              error instanceof ReviewAudioEncodeError
-                ? error.message
-                : "The listening copy for AI review could not be created. The draft was kept for your own review.",
-              { cause: error },
-            );
-          }
-        },
-        request: async (body) => {
-          const endpointUrl = "https://openrouter.ai/api/v1/chat/completions";
-          const headers: Record<string, string> = {
-            Authorization: `Bearer ${openrouterApiKey}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": `http://${HOST}:${PORT}`,
-            "X-OpenRouter-Title": "AI Medley Architect",
-            "X-OpenRouter-Metadata": "enabled",
-          };
-          const upstream = await fetch(endpointUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(120_000),
-          });
-          const text = await upstream.text();
-          if (!upstream.ok) {
-            let detail = "Provider returned error";
+      let decision;
+      try {
+        decision = await reviewCandidateAudioWithOpenRouter({
+          model,
+          candidate,
+          candidateFilePath: mode === "whole_mix" ? candidatePath : undefined,
+          transitions: knownTransitions,
+          mode,
+          transitionClips: clips,
+          includeAudio: true,
+          // Sends a small in-memory listening copy; the registered file is only read.
+          readAudio: async (filePath) => {
+            if (!ffmpegPath) {
+              throw new OpenRouterAudioReviewError(
+                "Bundled FFmpeg is unavailable for AI review audio. The draft was kept for your own review.",
+              );
+            }
             try {
-              const parsed = JSON.parse(text);
-              detail = String(parsed?.error?.message || detail);
-            } catch {}
-            throw new OpenRouterAudioReviewError(
-              `OpenRouter audio review failed (${upstream.status}): ${String(redactSensitive(detail)).slice(0, 500)}`,
-            );
-          }
-          let parsedResponse: any;
-          try {
-            parsedResponse = JSON.parse(text);
-          } catch {
-            throw new OpenRouterAudioReviewError(
-              "OpenRouter audio review returned malformed JSON.",
-            );
-          }
-          const usage = readOpenRouterAudioUsage(parsedResponse);
-          reviewDiagnostics.attempts += 1;
-          if (usage.audioTokens !== null) reviewDiagnostics.audioTokens = usage.audioTokens;
-          if (usage.costUsd !== null) {
-            reviewDiagnostics.costUsd = (reviewDiagnostics.costUsd ?? 0) + usage.costUsd;
-          }
-          if (typeof parsedResponse?.model === "string") {
-            reviewDiagnostics.servedModel = parsedResponse.model;
-          }
-          assertAudioReachedProvider(usage);
-          return parsedResponse;
-        },
-      });
+              return await encodeAudioForReview(filePath, ffmpegPath);
+            } catch (error) {
+              throw new OpenRouterAudioReviewError(
+                error instanceof ReviewAudioEncodeError
+                  ? error.message
+                  : "The listening copy for AI review could not be created. The draft was kept for your own review.",
+                { cause: error },
+              );
+            }
+          },
+          request: async (body) => {
+            const endpointUrl = "https://openrouter.ai/api/v1/chat/completions";
+            const headers: Record<string, string> = {
+              Authorization: `Bearer ${openrouterApiKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": `http://${HOST}:${PORT}`,
+              "X-OpenRouter-Title": "AI Medley Architect",
+              "X-OpenRouter-Metadata": "enabled",
+            };
+            const upstream = await fetch(endpointUrl, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(120_000),
+            });
+            const text = await upstream.text();
+            if (!upstream.ok) {
+              let detail = "Provider returned error";
+              try {
+                const parsed = JSON.parse(text);
+                detail = String(parsed?.error?.message || detail);
+              } catch {}
+              throw new OpenRouterAudioReviewError(
+                `OpenRouter audio review failed (${upstream.status}): ${String(redactSensitive(detail)).slice(0, 500)}`,
+              );
+            }
+            let parsedResponse: any;
+            try {
+              parsedResponse = JSON.parse(text);
+            } catch {
+              throw new OpenRouterAudioReviewError(
+                "OpenRouter audio review returned malformed JSON.",
+              );
+            }
+            const usage = readOpenRouterAudioUsage(parsedResponse);
+            reviewDiagnostics.attempts += 1;
+            if (usage.audioTokens !== null) reviewDiagnostics.audioTokens = usage.audioTokens;
+            if (usage.costUsd !== null) {
+              reviewDiagnostics.costUsd = (reviewDiagnostics.costUsd ?? 0) + usage.costUsd;
+            }
+            if (typeof parsedResponse?.model === "string") {
+              reviewDiagnostics.servedModel = parsedResponse.model;
+            }
+            assertAudioReachedProvider(usage);
+            return parsedResponse;
+          },
+        });
+      } finally {
+        stopHeartbeat();
+      }
       return res.json({
         review: toQualityReviewFromAudioDecision({
           candidate,
@@ -2799,6 +2845,42 @@ app.post("/api/audio-analysis/local", async (req, res) => {
         cacheStatus: "current",
       });
     }
+    const cachedAnalysis = readAnalysisCache(libraryDir, sourceHash);
+    if (cachedAnalysis) {
+      if (!analysisJobs.isCurrent(job)) {
+        throw new DOMException("Analysis superseded", "AbortError");
+      }
+      const medleyIntelligence = entry
+        ? retargetTrackIntelligence(
+            cachedAnalysis.medleyIntelligence,
+            entry.id,
+            entry.originalName,
+          )
+        : cachedAnalysis.medleyIntelligence;
+      if (entry && saveToLibrary && (!entry.localAnalysis || !entry.medleyIntelligence)) {
+        updateLibraryEntry(entry.id, {
+          analysis: cachedAnalysis.analysisText,
+          localAnalysis: cachedAnalysis.analysis,
+          medleyIntelligence,
+          localAnalysisUpdatedAt: new Date().toISOString(),
+          localAnalysisStatus: {
+            state: "valid",
+            cacheKey: cachedAnalysis.analysis.localAnalysisV2.cacheKey,
+            schemaVersion: cachedAnalysis.analysis.localAnalysisV2.schemaVersion,
+            analyzerVersion: cachedAnalysis.analysis.localAnalysisV2.analyzerVersion,
+            fileHash: sourceHash,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+      }
+      return res.json({
+        analysis: cachedAnalysis.analysis,
+        analysisText: cachedAnalysis.analysisText,
+        medleyIntelligence,
+        clips: entry?.analysisClips || [],
+        cacheStatus: "global_cache",
+      });
+    }
     const result = await analyzeLocalAudioFile({
       filePath: resolvedPath,
       workDir,
@@ -2808,6 +2890,11 @@ app.post("/api/audio-analysis/local", async (req, res) => {
       sourceHash,
     });
     assertValidLocalAnalysis(result.analysis, sourceHash);
+    writeAnalysisCache(libraryDir, sourceHash, {
+      analysis: result.analysis,
+      analysisText: result.analysisText,
+      medleyIntelligence: result.medleyIntelligence,
+    });
     const clips = includeClips
       ? await createAnalysisClips(
           resolvedPath,
@@ -4417,7 +4504,7 @@ app.post("/api/apply-transition", async (req, res) => {
     const filterComplex =
       `[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${fromStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.fromGainDb)}[a0];` +
       `[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${toStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.toGainDb)}[a1];` +
-      `${previewJoin};[joined]loudnorm=I=-14:TP=-1.5,alimiter=limit=0.891:level=off[out]`;
+      `${previewJoin};[joined]loudnorm=I=-14:TP=-1.0:LRA=11:linear=true:dual_mono=true,alimiter=limit=0.891:level=off[out]`;
 
     const cmd = [
       "-y",
@@ -5654,7 +5741,7 @@ app.post("/api/render-review-candidate", async (req, res) => {
 
       // SINGLE final master processing (loudnorm + limiter) applied exactly once to the end of the chain
       filterLines.push(
-        `[${currentLabel}]loudnorm=I=-14:TP=-1.5,alimiter=limit=0.891:level=off[master_out]`,
+        `[${currentLabel}]loudnorm=I=-14:TP=-1.0:LRA=11:linear=true:dual_mono=true,alimiter=limit=0.891:level=off[master_out]`,
       );
 
       const fullGraph = filterLines.join(";\n");

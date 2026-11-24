@@ -305,9 +305,13 @@ export function buildSystemPrompt(
   medleyDesign?: MedleyDesignPayload | null,
   sessionId?: string,
 ): string {
+  const manualContext = medleyDesign
+    ? buildManualDesignContext(medleyDesign)
+    : null;
+
   // === Payload Diagnostics (origin/payload-optimization) ===
-  if (medleyDesign) {
-    diagnosePayload(medleyDesign, "MedleyDesignPayload");
+  if (manualContext) {
+    diagnosePayload(manualContext, "CompactMedleyDesignPayload");
   }
 
   const styleInstructions: Record<string, string> = {

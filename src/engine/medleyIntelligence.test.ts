@@ -3,7 +3,9 @@ import {
   buildMedleyDesignPayload,
   buildTrackIntelligence,
   buildTransitionMatrix,
+  detectChordCadence,
   evaluateSectionPair,
+  scoreTempoCompatibility,
   validateAiMedleyPlan,
 } from "./medleyIntelligence";
 
@@ -376,5 +378,40 @@ const goodPlan = validateAiMedleyPlan(
   design,
 );
 assert.equal(goodPlan.ok, true);
+
+// Test detectChordCadence
+// G major (root 7, major) -> C major (root 0, major): V -> I authentic cadence
+const authentic = detectChordCadence({ root: 7, scale: "major" }, { root: 0, scale: "major" });
+assert.equal(authentic.cadenceType, "perfect");
+assert.equal(authentic.scoreBonus, 0.15);
+
+// F major (root 5, major) -> C major (root 0, major): IV -> I plagal cadence
+const plagal = detectChordCadence({ root: 5, scale: "major" }, { root: 0, scale: "major" });
+assert.equal(plagal.cadenceType, "plagal");
+assert.equal(plagal.scoreBonus, 0.12);
+
+// G major (root 7, major) -> A minor (root 9, minor): V -> vi deceptive cadence
+const deceptive = detectChordCadence({ root: 7, scale: "major" }, { root: 9, scale: "minor" });
+assert.equal(deceptive.cadenceType, "deceptive");
+
+// C major (root 0, major) <-> A minor (root 9, minor): relative major/minor
+const relative = detectChordCadence({ root: 0, scale: "major" }, { root: 9, scale: "minor" });
+assert.equal(relative.cadenceType, "relative");
+
+// Test scoreTempoCompatibility with metric modulation
+// 80 BPM to 120 BPM: 3:2 metric modulation
+const metric32 = scoreTempoCompatibility(80, 120);
+assert.equal(metric32.tempoRelation, "metric_modulation_3_2");
+assert.ok(metric32.score >= 0.85);
+
+// 120 BPM to 60 BPM: half_double
+const halfDouble = scoreTempoCompatibility(120, 60);
+assert.equal(halfDouble.tempoRelation, "half_double");
+assert.ok(halfDouble.score >= 0.9);
+
+// 100 BPM to 102 BPM: direct
+const direct = scoreTempoCompatibility(100, 102);
+assert.equal(direct.tempoRelation, "direct");
+assert.ok(direct.score >= 0.9);
 
 console.log("medleyIntelligence tests passed");

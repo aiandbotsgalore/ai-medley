@@ -189,6 +189,12 @@ assert.equal(review.candidates[0].reviewSummary, "The second transition is abrup
 assert.equal(review.candidates[0].actions.includes("approve_candidate"), true);
 assert.equal(review.candidates[0].actions.includes("reject_candidate"), true);
 assert.equal(review.candidates[0].audioIntegrityVerified, true);
+assert.ok(review.candidates[0].journeyMap);
+assert.equal(review.candidates[0].journeyMap.seams.length, 1);
+assert.equal(review.candidates[0].journeyMap.seams[0].seamIndex, 1);
+assert.equal(review.candidates[0].journeyMap.seams[0].timeSec, 26);
+assert.equal(review.candidates[0].journeyMap.seams[0].fromTrackId, "track-a");
+assert.equal(review.candidates[0].journeyMap.seams[0].toTrackId, "track-b");
 assert.equal(review.candidates[0].transitionPreviews.length, 1);
 assert.equal(
   review.candidates[0].transitionPreviews[0].audioIntegrityVerified,

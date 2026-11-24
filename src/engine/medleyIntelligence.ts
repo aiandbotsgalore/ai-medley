@@ -435,12 +435,13 @@ function standardDeviation(values: number[]) {
   return Math.sqrt(average(values.map((value) => (value - avg) ** 2)));
 }
 
-function scoreTempoCompatibility(a: number | null, b: number | null) {
+export function scoreTempoCompatibility(a: number | null, b: number | null) {
   if (!a || !b)
     return {
       score: 0.45,
       confidence: 0.25,
       warning: "tempo_missing_or_low_confidence",
+      tempoRelation: "unknown" as const,
     };
   const diff = Math.abs(a - b);
   const halfDoubleDiff = Math.min(
@@ -449,11 +450,35 @@ function scoreTempoCompatibility(a: number | null, b: number | null) {
     Math.abs(b * 2 - a),
     Math.abs(b / 2 - a),
   );
-  const bestDiff = Math.min(diff, halfDoubleDiff);
+  const metricMod32Diff = Math.min(
+    Math.abs(a * 1.5 - b),
+    Math.abs(a / 1.5 - b),
+    Math.abs(b * 1.5 - a),
+    Math.abs(b / 2 - a),
+  );
+  let relation: "direct" | "half_double" | "metric_modulation_3_2" = "direct";
+  let bestDiff = diff;
+  if (halfDoubleDiff < bestDiff) {
+    bestDiff = halfDoubleDiff;
+    relation = "half_double";
+  }
+  if (metricMod32Diff < bestDiff) {
+    bestDiff = metricMod32Diff;
+    relation = "metric_modulation_3_2";
+  }
+
+  const baseScore =
+    relation === "direct"
+      ? 1 - bestDiff / 35
+      : relation === "half_double"
+        ? 0.92 - bestDiff / 35
+        : 0.88 - bestDiff / 35;
+
   return {
-    score: clamp01(1 - bestDiff / 35),
+    score: clamp01(baseScore),
     confidence: bestDiff <= 8 ? 0.8 : bestDiff <= 18 ? 0.55 : 0.35,
     warning: bestDiff > 18 ? "tempo_gap_may_need_manual_transition" : "",
+    tempoRelation: relation,
   };
 }
 
@@ -532,6 +557,79 @@ function scoreHarmonicCompatibility(
   };
 }
 
+export type CadenceType =
+  | "perfect"
+  | "plagal"
+  | "deceptive"
+  | "relative"
+  | "modal"
+  | "none";
+
+export function detectChordCadence(
+  fromChord: { root: number; scale: "major" | "minor" } | null | undefined,
+  toChord: { root: number; scale: "major" | "minor" } | null | undefined,
+): {
+  cadenceType: CadenceType;
+  scoreBonus: number;
+  label: string;
+} {
+  if (!fromChord || !toChord) {
+    return { cadenceType: "none", scoreBonus: 0, label: "no_chord_data" };
+  }
+  const rootDiff = (toChord.root - fromChord.root + 12) % 12;
+
+  // V -> I (Authentic / Perfect cadence, e.g. G maj -> C maj/min)
+  if (rootDiff === 5 && fromChord.scale === "major") {
+    return {
+      cadenceType: "perfect",
+      scoreBonus: 0.15,
+      label: "Authentic (V-I) cadence resolution",
+    };
+  }
+
+  // IV -> I (Plagal cadence, e.g. F maj -> C maj/min)
+  if (rootDiff === 7 && fromChord.scale === "major") {
+    return {
+      cadenceType: "plagal",
+      scoreBonus: 0.12,
+      label: "Plagal (IV-I) cadence resolution",
+    };
+  }
+
+  // V -> vi (Deceptive cadence, e.g. G maj -> A min)
+  if (
+    rootDiff === 2 &&
+    fromChord.scale === "major" &&
+    toChord.scale === "minor"
+  ) {
+    return {
+      cadenceType: "deceptive",
+      scoreBonus: 0.1,
+      label: "Deceptive (V-vi) cadence resolution",
+    };
+  }
+
+  // Relative Major/Minor shift (e.g. C maj <-> A min)
+  if (fromChord.scale !== toChord.scale && (rootDiff === 3 || rootDiff === 9)) {
+    return {
+      cadenceType: "relative",
+      scoreBonus: 0.1,
+      label: "Relative major/minor tonal shift",
+    };
+  }
+
+  // Parallel tonic
+  if (rootDiff === 0 && fromChord.scale === toChord.scale) {
+    return {
+      cadenceType: "modal",
+      scoreBonus: 0.08,
+      label: "Parallel tonal continuity",
+    };
+  }
+
+  return { cadenceType: "none", scoreBonus: 0, label: "standard_transition" };
+}
+
 function parseChordEstimate(value?: string | null) {
   if (!value) return null;
   const match = value.match(/^([A-G](?:#|b)?)(m?)$/);
@@ -587,7 +685,8 @@ function scoreSectionHarmonicCompatibility(
     Math.abs(fromChord.root - toChord.root),
     12 - Math.abs(fromChord.root - toChord.root),
   );
-  const chordScore =
+  const cadence = detectChordCadence(fromChord, toChord);
+  const baseChordScore =
     semitone === 0 && fromChord.scale === toChord.scale
       ? 0.96
       : semitone === 0
@@ -599,6 +698,7 @@ function scoreSectionHarmonicCompatibility(
             : semitone <= 2
               ? 0.62
               : 0.34;
+  const chordScore = clamp01(baseChordScore + cadence.scoreBonus);
   const localStability = Math.min(
     fromTonal?.stability ?? 0,
     toTonal?.stability ?? 0,
@@ -618,6 +718,7 @@ function scoreSectionHarmonicCompatibility(
         ? "section_local_harmony_may_clash"
         : keyScore.warning,
     source: "section_local_key_and_chord",
+    cadence,
   };
 }
 
@@ -1521,6 +1622,7 @@ export function buildTrackIntelligence(input: {
     const guesses: HeuristicGuess[] = [];
     const section = sections.find((item) => item.sectionId === score.sectionId);
     if (!section) return guesses;
+    const keyFacts = score.factsUsed.slice(0, 2);
     if (score.scores.hookStrength >= 0.58)
       guesses.push({
         kind: "heuristic_guess",
@@ -1531,7 +1633,7 @@ export function buildTrackIntelligence(input: {
         confidence: score.confidence,
         reason:
           "High energy/peak section; not confirmed as chorus or true hook.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["hook_is_heuristic", "no_lyrics_available"],
       });
     if (score.scores.entryQuality >= 0.58)
@@ -1543,7 +1645,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.entryQuality,
         confidence: score.confidence,
         reason: "Good entry proxy from boundary quality and usable energy.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["entry_quality_is_heuristic"],
       });
     if (score.scores.exitQuality >= 0.58)
@@ -1555,7 +1657,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.exitQuality,
         confidence: score.confidence,
         reason: "Good exit proxy from outro/reset/low energy boundary.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["exit_quality_is_heuristic"],
       });
     if (score.scores.resetUsefulness >= 0.55)
@@ -1567,7 +1669,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.resetUsefulness,
         confidence: score.confidence,
         reason: "Low energy or silence-adjacent section can reset the medley.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: [],
       });
     if (score.scores.finalePotential >= 0.62)
@@ -1579,7 +1681,7 @@ export function buildTrackIntelligence(input: {
         score: score.scores.finalePotential,
         confidence: score.confidence,
         reason: "High energy or late-track section may work as a finale.",
-        factsUsed: score.factsUsed,
+        factsUsed: keyFacts,
         warnings: ["finale_role_is_heuristic"],
       });
     return guesses;
@@ -2396,8 +2498,8 @@ export function buildMedleyDesignPayload(input: {
     userConstraints: input.userConstraints || {},
     tracks: input.tracks.map((track) => track.profile),
     sections: input.tracks.flatMap((track) => track.sections),
-    localFacts: input.tracks.flatMap((track) => track.localFacts),
-    heuristicGuesses: input.tracks.flatMap((track) => track.heuristicGuesses),
+    localFacts: input.tracks.flatMap((track) => track.localFacts.slice(0, 10)),
+    heuristicGuesses: input.tracks.flatMap((track) => track.heuristicGuesses.slice(0, 8)),
     sectionScores: input.tracks.flatMap((track) => track.sectionScores),
     transitionMatrixSummary: selectTransitionMatrixSummary(
       transitionMatrix,

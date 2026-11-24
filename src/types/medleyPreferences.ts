@@ -284,6 +284,48 @@ export function compileMedleyPreferenceModel(
   };
 }
 
+export function formatTasteProfileForPrompt(
+  model: MedleyPreferenceModel | undefined | null,
+): string {
+  if (!model || model.activeEventCount === 0) {
+    return "No learned user preferences recorded yet. Follow standard musical coherence and smooth flow.";
+  }
+
+  const preferences: string[] = [];
+  const rejections: string[] = [];
+
+  for (const [style, weight] of Object.entries(model.transitionStyleWeights)) {
+    if (weight > 0.15) {
+      preferences.push(`${readableStyle(style)} transitions`);
+    } else if (weight < -0.15) {
+      rejections.push(`${readableStyle(style)} transitions`);
+    }
+  }
+
+  for (const [tag, weight] of Object.entries(model.tagWeights)) {
+    const label =
+      MEDLEY_PREFERENCE_TAG_LABELS[tag as MedleyPreferenceTag] || tag;
+    if ((weight ?? 0) > 0.15) {
+      preferences.push(label.toLowerCase());
+    } else if ((weight ?? 0) < -0.15) {
+      rejections.push(label.toLowerCase());
+    }
+  }
+
+  const parts: string[] = [];
+  if (preferences.length) {
+    parts.push(`User explicitly favors: ${preferences.join(", ")}.`);
+  }
+  if (rejections.length) {
+    parts.push(`User explicitly penalizes: ${rejections.join(", ")}.`);
+  }
+  if (!parts.length && model.explanations?.length) {
+    return model.explanations.join(" ");
+  }
+
+  return parts.join(" ") || "Maintain balanced, smooth musical transitions.";
+}
+
 const OBJECTIVE_TAGS: Record<string, MedleyPreferenceTag[]> = {
   balanced_journey: ["pacing", "song_order", "section_choices"],
   smooth_journey: ["transition_smoothness", "vocal_separation", "pacing"],

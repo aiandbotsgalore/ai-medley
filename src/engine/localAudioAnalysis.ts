@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { assertAnalysisDuration } from "../server/resourcePolicy";
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
 import { createRequire } from "module";
 import ffmpegPath from "ffmpeg-static";
 import MusicTempo from "music-tempo";
@@ -361,46 +361,125 @@ function readFloat32File(filePath: string) {
   );
 }
 
+function decodeMonoFloatToBuffer(
+  args: string[],
+  timeout = 90000,
+  signal?: AbortSignal,
+  operation = "decode PCM",
+): Promise<Float32Array> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    let settled = false;
+    const proc = spawn(ffmpegPath!, args, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdoutChunks: Buffer[] = [];
+    let stderr = "";
+    let totalBytes = 0;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      proc.kill("SIGKILL");
+      reject(new AnalysisProcessError(`${operation} timed out`, operation, null));
+    }, timeout);
+
+    proc.stdout.on("data", (chunk: Buffer) => {
+      stdoutChunks.push(chunk);
+      totalBytes += chunk.length;
+    });
+
+    proc.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      proc.kill("SIGKILL");
+      reject(abortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    proc.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (code !== 0) {
+        reject(
+          new AnalysisProcessError(
+            `${operation} failed with exit code ${code}: ${stderr}`,
+            operation,
+            code,
+          ),
+        );
+        return;
+      }
+      const combined = Buffer.concat(stdoutChunks, totalBytes);
+      if (combined.byteLength === 0) {
+        reject(
+          new AnalysisProcessError(`${operation} produced no frames`, operation, null),
+        );
+        return;
+      }
+      const floatCount = Math.floor(combined.byteLength / 4);
+      // Copy into aligned Float32Array
+      const aligned = new Float32Array(floatCount);
+      const sourceView = new Float32Array(
+        combined.buffer,
+        combined.byteOffset,
+        floatCount,
+      );
+      aligned.set(sourceView);
+      resolve(aligned);
+    });
+
+    proc.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(
+        new AnalysisProcessError(
+          `${operation} spawn error: ${err.message}`,
+          operation,
+          null,
+        ),
+      );
+    });
+  });
+}
+
 async function decodeMonoFloat(
   filePath: string,
-  workDir: string,
+  _workDir: string,
   signal?: AbortSignal,
 ) {
-  const pcmPath = path.join(workDir, `analysis_v2_${crypto.randomUUID()}.f32`);
-  try {
-    await execFfmpeg(
-      [
-        "-y",
-        "-hide_banner",
-        "-i",
-        filePath,
-        "-ac",
-        "1",
-        "-ar",
-        String(TARGET_SAMPLE_RATE),
-        "-f",
-        "f32le",
-        "-acodec",
-        "pcm_f32le",
-        pcmPath,
-      ],
-      90000,
-      signal,
-      "decode PCM",
-    );
-    if (!fs.existsSync(pcmPath)) {
-      throw new AnalysisProcessError("decode PCM produced no output", "decode PCM", null);
-    }
-    const decoded = readFloat32File(pcmPath);
-    if (decoded.length === 0) {
-      throw new AnalysisProcessError("decode PCM produced no frames", "decode PCM", null);
-    }
-    return decoded;
-  } finally {
-    try {
-      if (fs.existsSync(pcmPath)) fs.unlinkSync(pcmPath);
-    } catch (_e) {}
-  }
+  return decodeMonoFloatToBuffer(
+    [
+      "-hide_banner",
+      "-i",
+      filePath,
+      "-ac",
+      "1",
+      "-ar",
+      String(TARGET_SAMPLE_RATE),
+      "-f",
+      "f32le",
+      "-acodec",
+      "pcm_f32le",
+      "pipe:1",
+    ],
+    90000,
+    signal,
+    "decode PCM",
+  );
 }
 
 function computeEnergy(raw: Float32Array, duration: number) {
@@ -795,6 +874,64 @@ function buildVocalActivity(
       "lyrics_and_singer_identity_are_not_detected",
       windows.length ? "" : "vocal_activity_unavailable",
     ].filter(Boolean),
+  };
+}
+
+export function findNearestVocalRestBoundary(
+  vocalActivity: LocalAnalysisV2["vocalActivity"],
+  targetSec: number,
+  searchWindowSec = 2.0,
+): { timeSec: number; adjusted: boolean; presenceProbability: number } {
+  if (!vocalActivity?.windows?.length || targetSec <= 0) {
+    return { timeSec: targetSec, adjusted: false, presenceProbability: 0 };
+  }
+  const minTime = Math.max(0, targetSec - searchWindowSec);
+  const maxTime = targetSec + searchWindowSec;
+  const candidateWindows = vocalActivity.windows.filter(
+    (w) => w.endSec >= minTime && w.startSec <= maxTime,
+  );
+  if (!candidateWindows.length) {
+    return { timeSec: targetSec, adjusted: false, presenceProbability: 0 };
+  }
+
+  const targetWindow =
+    candidateWindows.find(
+      (w) => w.startSec <= targetSec && w.endSec >= targetSec,
+    ) || candidateWindows[0];
+
+  if (targetWindow.presenceProbability <= 0.35) {
+    return {
+      timeSec: targetSec,
+      adjusted: false,
+      presenceProbability: targetWindow.presenceProbability,
+    };
+  }
+
+  let bestWindow = candidateWindows[0];
+  for (const win of candidateWindows) {
+    if (win.presenceProbability < bestWindow.presenceProbability) {
+      bestWindow = win;
+    }
+  }
+
+  if (
+    bestWindow.presenceProbability <= 0.45 &&
+    bestWindow.presenceProbability < targetWindow.presenceProbability - 0.15
+  ) {
+    const distToStart = Math.abs(bestWindow.startSec - targetSec);
+    const distToEnd = Math.abs(bestWindow.endSec - targetSec);
+    const snappedTime = distToStart <= distToEnd ? bestWindow.startSec : bestWindow.endSec;
+    return {
+      timeSec: Math.max(0, Number(snappedTime.toFixed(3))),
+      adjusted: true,
+      presenceProbability: bestWindow.presenceProbability,
+    };
+  }
+
+  return {
+    timeSec: targetSec,
+    adjusted: false,
+    presenceProbability: targetWindow.presenceProbability,
   };
 }
 
@@ -1671,12 +1808,18 @@ function buildSegments(input: {
       labels.push("pre_finale_build_candidate");
     if (section.start < duration * 0.25 && section.energy >= 82)
       labels.push("first_strong_entrance");
+    const rawEnd = Math.min(
+      duration || section.end,
+      Math.max(section.end, section.start + 12),
+    );
+    const vocalSnap = findNearestVocalRestBoundary(vocalActivity, rawEnd, 2.0);
+    const adjustedEnd =
+      vocalSnap.adjusted && vocalSnap.timeSec >= section.start + 8
+        ? vocalSnap.timeSec
+        : rawEnd;
     addSegment(
       section.start,
-      Math.min(
-        duration || section.end,
-        Math.max(section.end, section.start + 12),
-      ),
+      adjustedEnd,
       labels,
       0.62 + clamp01(section.energy / 100) * 0.22,
       "High local energy plus spectral/onset support; chorus/hook label is heuristic, not lyric-confirmed.",

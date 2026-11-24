@@ -2,7 +2,10 @@ import assert from "assert";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { analyzeLocalAudioFile } from "./localAudioAnalysis";
+import {
+  analyzeLocalAudioFile,
+  findNearestVocalRestBoundary,
+} from "./localAudioAnalysis";
 import {
   LOCAL_ANALYZER_VERSION,
   assertValidLocalAnalysis,
@@ -316,6 +319,31 @@ try {
     cancelled,
     (error: any) => error?.name === "AbortError",
   );
+
+  // Test vocal rest boundary snapping
+  const mockVocalActivity: any = {
+    method: "local_voice_band_heuristic_v1",
+    confidence: 0.8,
+    windows: [
+      { startSec: 0, endSec: 4, presenceProbability: 0.1, confidence: 0.8, state: "likely_instrumental" },
+      { startSec: 4, endSec: 8, presenceProbability: 0.8, confidence: 0.8, state: "likely_vocal" },
+      { startSec: 8, endSec: 12, presenceProbability: 0.85, confidence: 0.8, state: "likely_vocal" },
+      { startSec: 12, endSec: 16, presenceProbability: 0.15, confidence: 0.8, state: "likely_instrumental" },
+    ],
+  };
+
+  // If target is in instrumental window (e.g. 2.5s), it should stay 2.5s
+  const cleanResult = findNearestVocalRestBoundary(mockVocalActivity, 2.5, 2.0);
+  assert.equal(cleanResult.adjusted, false);
+  assert.equal(cleanResult.timeSec, 2.5);
+
+  // If target is at 10.5s (high vocal), but 12.0s is instrumental, it snaps to 12.0s
+  const snappedResult = findNearestVocalRestBoundary(mockVocalActivity, 10.5, 2.0);
+  assert.equal(snappedResult.adjusted, true);
+  assert.equal(snappedResult.timeSec, 12);
+
+  // If vocalActivity has no windows, it gracefully returns target
+  assert.equal(findNearestVocalRestBoundary(null as any, 10).timeSec, 10);
 
   console.log("localAudioAnalysis tests passed");
 } finally {

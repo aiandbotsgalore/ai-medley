@@ -13,6 +13,7 @@ export type SSEStreamOptions = {
   onMetrics?: (data: any) => void;
   onCompleted?: (data: any) => void;
   onManualReviewRequired?: (data: any) => void;
+  onHeartbeat?: (data: any) => void;
   heartbeatTimeoutMs?: number;
   maxReconnectAttempts?: number;
 };
@@ -96,6 +97,7 @@ export class SSEStreamController {
       onMetrics,
       onCompleted,
       onManualReviewRequired,
+      onHeartbeat,
       heartbeatTimeoutMs = 45000,
       maxReconnectAttempts = 5,
     } = options;
@@ -196,9 +198,15 @@ export class SSEStreamController {
         } catch {}
       });
 
-      source.addEventListener("heartbeat", () => {
+      source.addEventListener("heartbeat", (event: MessageEvent) => {
         if (this.generation !== generation) return;
+        rememberEventId(event);
         resetHeartbeat();
+        try {
+          const data = JSON.parse(event.data);
+          onHeartbeat?.(data);
+          if (data?.message) onLog?.(data.message);
+        } catch {}
       });
 
       source.addEventListener("completed", (event: MessageEvent) => {
