@@ -335,6 +335,15 @@ export default function CandidateReviewPanel({
     Record<string, MedleyPreferenceTag[]>
   >({});
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const audioPlayerRef = useRef<HTMLAudioElement>(null);
+
+  const jumpToSeam = (timeSec: number) => {
+    if (audioPlayerRef.current) {
+      const target = Math.max(0, timeSec - 5);
+      audioPlayerRef.current.currentTime = target;
+      audioPlayerRef.current.play().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     const activeElement = document.activeElement as HTMLElement | null;
@@ -571,6 +580,7 @@ export default function CandidateReviewPanel({
 
                   {activeCandidate.audioIntegrityVerified ? (
                     <audio
+                      ref={audioPlayerRef}
                       key={activeCandidate.audioUrl}
                       controls
                       preload="metadata"
@@ -582,6 +592,62 @@ export default function CandidateReviewPanel({
                     <div role="alert" className="relative mt-5 flex gap-3 rounded-xl border border-red-300/25 bg-red-300/[0.07] p-4 text-sm text-red-100">
                       <AlertCircle className="h-5 w-5 shrink-0 text-red-300" />
                       <span>This draft is preserved, but it cannot be played: {activeCandidate.audioProblem}</span>
+                    </div>
+                  )}
+
+                  {activeCandidate.journeyMap && activeCandidate.journeyMap.seams.length > 0 && (
+                    <div className="mt-5 rounded-xl border border-white/10 bg-[#0A0E11]/80 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-[#52E7F2]">
+                          Visual Journey Map · {activeCandidate.journeyMap.seams.length} Seam{activeCandidate.journeyMap.seams.length === 1 ? "" : "s"}
+                        </span>
+                        <span className="text-xs text-[#7F8A8E]">
+                          Audition any seam from 5s before handoff
+                        </span>
+                      </div>
+
+                      {/* Timeline bar with seam markers */}
+                      <div className="relative mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div className="absolute inset-0 bg-gradient-to-r from-[#52E7F2]/40 via-[#F7B955]/40 to-emerald-400/40" />
+                        {activeCandidate.journeyMap.seams.map((seam) => {
+                          const percent = Math.min(
+                            100,
+                            Math.max(0, (seam.timeSec / (activeCandidate.durationSec || 1)) * 100),
+                          );
+                          return (
+                            <div
+                              key={`marker-${seam.transitionId}`}
+                              className="absolute top-0 bottom-0 w-1 -translate-x-1/2 bg-[#52E7F2] shadow-[0_0_6px_#52E7F2]"
+                              style={{ left: `${percent}%` }}
+                              title={`Seam ${seam.seamIndex}: ${formatDuration(seam.timeSec)}`}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      {/* Seam Jump Audition Buttons */}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {activeCandidate.journeyMap.seams.map((seam) => (
+                          <button
+                            key={`jump-${seam.transitionId}`}
+                            type="button"
+                            onClick={() => jumpToSeam(seam.timeSec)}
+                            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-[#C8D1D4] transition hover:border-[#52E7F2]/60 hover:bg-[#52E7F2]/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#52E7F2]"
+                            aria-label={`Audition seam ${seam.seamIndex} between ${seam.fromTrackId} and ${seam.toTrackId} starting at ${formatDuration(Math.max(0, seam.timeSec - 5))}`}
+                          >
+                            <Headphones className="h-3.5 w-3.5 text-[#52E7F2]" />
+                            <span className="font-semibold text-white">
+                              Seam {seam.seamIndex}
+                            </span>
+                            <span className="text-[#7F8A8E]">
+                              ({formatDuration(seam.timeSec)})
+                            </span>
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[#AAB4B7]">
+                              {seam.style.replaceAll("_", " ")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

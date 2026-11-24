@@ -61,6 +61,21 @@ export type CandidateTransitionPreview = {
   quality: TransitionPreviewQuality;
 };
 
+export type CandidateJourneySeam = {
+  transitionId: string;
+  seamIndex: number;
+  timeSec: number;
+  fromTrackId: string;
+  toTrackId: string;
+  style: string;
+  durationSec: number;
+};
+
+export type CandidateJourneyMap = {
+  durationSec: number;
+  seams: CandidateJourneySeam[];
+};
+
 export type CandidateReviewItem = {
   candidateId: string;
   draftNumber: number;
@@ -80,6 +95,7 @@ export type CandidateReviewItem = {
   reviewModel: string | null;
   transitionConcerns: CandidateTransitionConcern[];
   transitionPreviews: CandidateTransitionPreview[];
+  journeyMap?: CandidateJourneyMap;
   warnings: string[];
   planChanges: CandidatePlanChange[];
   createdAt: string;
@@ -257,6 +273,51 @@ function topLevelStatus(
   return { status: "working", title: "Building your medley", message: "No rendered draft exists yet." };
 }
 
+export function buildCandidateJourneyMap(
+  candidate: RenderCandidate,
+): CandidateJourneyMap | undefined {
+  const transitions = candidate.resolvedTransitions;
+  if (!transitions || !transitions.length) return undefined;
+
+  let cumulativeTime = 0;
+  const seams: CandidateJourneySeam[] = [];
+
+  for (let i = 0; i < transitions.length; i++) {
+    const t = transitions[i];
+    const dur = t.durationUsed ?? t.duration ?? 4;
+    const fromExit = t.actualFromExitSec ?? t.fromExitSec ?? 30;
+
+    if (i === 0) {
+      const segLen = Math.max(dur, fromExit);
+      cumulativeTime = Math.max(0, segLen - dur);
+    } else {
+      const prevT = transitions[i - 1];
+      const prevToEntry = prevT.actualToEntrySec ?? prevT.toEntrySec ?? 0;
+      const segLen = Math.max(dur, fromExit > prevToEntry ? fromExit - prevToEntry : dur);
+      cumulativeTime = Math.max(0, cumulativeTime + segLen - dur);
+    }
+
+    const seamTime = Math.min(
+      candidate.durationSec,
+      Math.round(cumulativeTime * 10) / 10,
+    );
+    seams.push({
+      transitionId: t.transitionId,
+      seamIndex: i + 1,
+      timeSec: seamTime,
+      fromTrackId: t.fromTrackId,
+      toTrackId: t.toTrackId,
+      style: t.style,
+      durationSec: dur,
+    });
+  }
+
+  return {
+    durationSec: candidate.durationSec,
+    seams,
+  };
+}
+
 export function buildCandidateReviewProjection(input: {
   workDir: string;
   state: AutomaticSessionStateV1;
@@ -397,6 +458,7 @@ export function buildCandidateReviewProjection(input: {
         correctionPreset: correction.correctionPreset ?? null,
       })),
       transitionPreviews,
+      journeyMap: buildCandidateJourneyMap(candidate),
       warnings: [...new Set([...candidate.warnings, ...(technical?.warnings ?? []), ...(review?.warnings ?? [])])],
       planChanges: describePlanChanges(candidate, candidate.parentCandidateId ? byId.get(candidate.parentCandidateId) ?? null : null),
       createdAt: candidate.createdAt,
