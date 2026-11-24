@@ -69,6 +69,15 @@ assert.deepEqual(
   { curve1: "qsin", curve2: "qsin", postJoinFilters: "" },
   "A smooth blend should use an equal-power curve",
 );
+assert.deepEqual(
+  getTransitionStyleConfig("reset_moment"),
+  {
+    curve1: "log",
+    curve2: "qsin",
+    postJoinFilters: ",aecho=0.8:0.88:60:0.25",
+  },
+  "A reset moment should produce a natural ambient room echo tail before entry",
+);
 
 assert.match(
   buildCanonicalAcrossfade({

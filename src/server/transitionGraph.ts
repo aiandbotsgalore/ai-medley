@@ -39,7 +39,11 @@ export function getTransitionStyleConfig(
     case "dramatic_cut":
       return { curve1: "dese", curve2: "dese", postJoinFilters: "" };
     case "reset_moment":
-      return { curve1: "qsin", curve2: "qsin", postJoinFilters: "" };
+      return {
+        curve1: "log",
+        curve2: "qsin",
+        postJoinFilters: ",aecho=0.8:0.88:60:0.25",
+      };
     case "mashup_layer":
       throw new Error(
         "mashup_layer is disabled until canonical timeline parity is implemented",
