@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   MEDLEY_PREFERENCE_MODEL_VERSION,
   compileMedleyPreferenceModel,
+  formatTasteProfileForPrompt,
   scoreLearnedJourneyPreference,
   type MedleyPreferenceEvent,
   type MedleyPreferenceFeedbackEvent,
@@ -93,5 +94,17 @@ assert.equal(
   }).score,
   0.5,
 );
+
+// Test formatTasteProfileForPrompt
+assert.equal(
+  formatTasteProfileForPrompt(null),
+  "No learned user preferences recorded yet. Follow standard musical coherence and smooth flow.",
+);
+assert.equal(
+  formatTasteProfileForPrompt(resetModel),
+  "No learned user preferences recorded yet. Follow standard musical coherence and smooth flow.",
+);
+const activeTasteSummary = formatTasteProfileForPrompt(selectedModel);
+assert.ok(activeTasteSummary.includes("favors") || activeTasteSummary.includes("influential"));
 
 console.log("medley preference model tests passed");
