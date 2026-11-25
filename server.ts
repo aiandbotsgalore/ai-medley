@@ -2857,7 +2857,13 @@ app.post("/api/audio-analysis/local", async (req, res) => {
             entry.originalName,
           )
         : cachedAnalysis.medleyIntelligence;
-      if (entry && saveToLibrary && (!entry.localAnalysis || !entry.medleyIntelligence)) {
+      if (
+        entry &&
+        saveToLibrary &&
+        (!entry.localAnalysis ||
+          !entry.medleyIntelligence ||
+          !isReusableLocalAnalysis(entry.localAnalysis, sourceHash))
+      ) {
         updateLibraryEntry(entry.id, {
           analysis: cachedAnalysis.analysisText,
           localAnalysis: cachedAnalysis.analysis,
