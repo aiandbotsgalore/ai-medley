@@ -477,6 +477,45 @@ function selectValidatedTransitionParams(
   };
 }
 
+function computePlanPacingBalanceQuality(
+  plan: ArrangementPlan,
+  context: SpecialistContext,
+): number {
+  if (!plan.transitions.length) return 0.5;
+  const segments: number[] = [plan.transitions[0].fromExitSec];
+  for (let i = 1; i < plan.transitions.length; i++) {
+    segments.push(
+      Math.max(0, plan.transitions[i].fromExitSec - plan.transitions[i - 1].toEntrySec),
+    );
+  }
+  const last = plan.transitions[plan.transitions.length - 1];
+  const lastTrackDur = context.durationsByTrackId.get(last.toTrackId);
+  const lastEnd =
+    lastTrackDur === undefined
+      ? last.toEntrySec + 30
+      : Math.min(lastTrackDur, last.toEntrySec + 30);
+  segments.push(Math.max(0, lastEnd - last.toEntrySec));
+
+  const nonFinale = segments.slice(0, -1);
+  const meanNonFinale =
+    nonFinale.reduce((sum, v) => sum + v, 0) / Math.max(1, nonFinale.length);
+  const maxNonFinale = Math.max(...nonFinale);
+  const minNonFinale = Math.min(...nonFinale);
+  const spreadRatio = maxNonFinale / Math.max(1, minNonFinale);
+  const balance = Math.max(0, Math.min(1, 1 - Math.max(0, spreadRatio - 1.6) * 0.22));
+  const hogPenalty =
+    nonFinale.filter((seg) => seg > Math.max(130, meanNonFinale * 1.65)).length * 0.18;
+
+  let entryQuality = 1;
+  for (const [idx, t] of plan.transitions.entries()) {
+    const dur = context.durationsByTrackId.get(t.toTrackId) ?? 0;
+    if (t.toEntrySec <= 1 && dur > 45) {
+      entryQuality -= idx === plan.transitions.length - 1 ? 0.45 : 0.16;
+    }
+  }
+  return Math.max(0, Math.min(1, balance * 0.55 + Math.max(0, entryQuality) * 0.45 - hogPenalty));
+}
+
 function compileVariantTransitions(
   transitions: MedleyDesignPayload["transitionMatrixSummary"],
   durationsByTrackId: ReadonlyMap<string, number>,
@@ -956,16 +995,31 @@ export function buildValidatedArrangementOptions(
             ) {
               return [];
             }
+            const segDurationBonus =
+              segmentDurationSec > 135
+                ? -0.18
+                : segmentDurationSec >= 24 && segmentDurationSec <= 105
+                  ? 0.08
+                  : 0;
+            const toTrackDur = context.durationsByTrackId.get(transition.toTrackId) ?? 0;
+            const entryHookBonus =
+              transition.toEntrySec <= 1 && toTrackDur > 45
+                ? -0.18
+                : transition.toEntrySec >= 12
+                  ? 0.06
+                  : 0;
             return [{
             transitions: [...variant.transitions, transition],
             score:
               variant.score +
-              transition.score * 0.75 +
+              transition.score * 0.72 +
               scoreTransitionStyleFit(
                 requestedStyle,
                 transition.transitionType,
               ) *
-                0.25,
+                0.22 +
+              segDurationBonus +
+              entryHookBonus,
               partialDurationSec:
                 variant.partialDurationSec +
                 segmentDurationSec -
@@ -1032,13 +1086,15 @@ export function buildValidatedArrangementOptions(
         ),
         preferenceModel: design.preferenceModel,
       });
+      const pacingBalanceQuality = computePlanPacingBalanceQuality(plan, context);
       return {
         plan,
         score:
-          scoredJourney.score.overall * 0.6 +
-          edgeQuality * 0.15 +
+          scoredJourney.score.overall * 0.44 +
+          edgeQuality * 0.14 +
           durationQuality * 0.1 +
-          styleQuality * 0.15,
+          styleQuality * 0.12 +
+          pacingBalanceQuality * 0.2,
         journeyScore: scoredJourney.score,
         durationSec,
         errors: validateArrangementContext(plan, context),

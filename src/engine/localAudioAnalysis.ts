@@ -1864,6 +1864,64 @@ function buildSegments(input: {
     );
   }
 
+  // Dynamic lift & hook showcase windows: locate energetic drops/chorus lifts
+  // past the intro and carve beat/vocal-rest aligned 32-52s highlight spans.
+  if (duration >= 50 && rmsWindows.length >= 6) {
+    const liftCandidates: Array<{
+      startSec: number;
+      liftScore: number;
+      postEnergy: number;
+    }> = [];
+    for (let i = 2; i < rmsWindows.length - 3; i++) {
+      const w = rmsWindows[i];
+      if (w.startSec < Math.max(12, duration * 0.1) || w.startSec > duration - 24) {
+        continue;
+      }
+      const prevRms = average(rmsWindows.slice(Math.max(0, i - 2), i).map((item) => item.rms));
+      const postRms = average(rmsWindows.slice(i, Math.min(rmsWindows.length, i + 3)).map((item) => item.rms));
+      const liftRatio = (postRms - prevRms) / Math.max(0.005, prevRms);
+      if (liftRatio >= 0.14 && postRms >= 0.015) {
+        liftCandidates.push({
+          startSec: w.startSec,
+          liftScore: liftRatio,
+          postEnergy: Math.round(clamp01(postRms / 0.22) * 100),
+        });
+      }
+    }
+    liftCandidates.sort((a, b) => b.liftScore - a.liftScore);
+    const chosenLifts: typeof liftCandidates = [];
+    for (const candidate of liftCandidates) {
+      if (chosenLifts.every((c) => Math.abs(c.startSec - candidate.startSec) >= 24)) {
+        chosenLifts.push(candidate);
+      }
+      if (chosenLifts.length >= 3) break;
+    }
+    for (const [index, lift] of chosenLifts.entries()) {
+      const showcaseLen = Math.min(48, Math.max(32, duration * 0.2));
+      const rawEnd = Math.min(duration - 2, lift.startSec + showcaseLen);
+      const vocalSnap = findNearestVocalRestBoundary(vocalActivity, rawEnd, 2.0);
+      const adjustedEnd =
+        vocalSnap.adjusted && vocalSnap.timeSec >= lift.startSec + 20
+          ? vocalSnap.timeSec
+          : rawEnd;
+      const labels: LocalAnalysisV2["segments"][number]["labels"] = [
+        "chorus_like_candidate",
+        "drop_candidate",
+      ];
+      if (lift.startSec <= duration * 0.4) labels.push("first_strong_entrance");
+      if (index === 0 || lift.startSec >= duration * 0.5) labels.push("finale_candidate");
+      addSegment(
+        lift.startSec,
+        adjustedEnd,
+        labels,
+        clamp01(0.76 + Math.min(0.16, lift.liftScore * 0.25)),
+        "Dynamic energy lift showcase window anchoring a chorus/drop entrance and phrase-aligned exit.",
+        Math.max(68, lift.postEnergy),
+        ["section_label_is_heuristic"],
+      );
+    }
+  }
+
   const structuralEstimates = buildStructuralEstimates({
     duration,
     phraseGrid,

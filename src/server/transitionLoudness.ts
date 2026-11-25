@@ -1,5 +1,5 @@
 export const TRANSITION_RENDER_POLICY_VERSION = 2;
-export const DEFAULT_MAX_TRANSITION_ATTENUATION_DB = 12;
+export const DEFAULT_MAX_TRANSITION_ATTENUATION_DB = 6;
 
 export type AudioWindowLevel = {
   meanDb: number;

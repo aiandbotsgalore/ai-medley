@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const LOCAL_ANALYSIS_SCHEMA_VERSION = "local_audio_analysis_v2";
-export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.3.0";
+export const LOCAL_ANALYZER_VERSION = "local-analysis-v2.4.0";
 export const LOCAL_ANALYSIS_HASH_ALGORITHM = "sha256";
 
 export function hashAnalysisSource(filePath: string) {

@@ -1489,31 +1489,42 @@ export function buildTrackIntelligence(input: {
     const phraseBonus = phrase.alignment * phrase.confidence * 0.16;
     const instrumentalBonus =
       vocal.state === "likely_instrumental" ? vocal.confidence * 0.1 : 0;
-    const introBonus = section.labels.includes("intro_candidate") ? 0.18 : 0;
-    const outroBonus = section.labels.includes("outro_candidate") ? 0.18 : 0;
+    const hookLabelBonus = section.labels.includes("likely_hook_candidate")
+      ? 0.14
+      : section.labels.includes("drop_section") ||
+          section.labels.includes("dynamic_lift_section")
+        ? 0.12
+        : 0;
+    const outroBonus = section.labels.includes("outro_candidate") ? 0.04 : 0;
+    const showcaseEntryBonus =
+      (section.labels.includes("drop_section") ? 0.14 : 0) +
+      (section.labels.includes("dynamic_lift_section") ? 0.12 : 0) +
+      (section.labels.includes("chorus_like_section") ? 0.08 : 0) -
+      (section.startSec <= 1 && duration > 45 ? 0.16 : 0);
     const hookStrength = clamp01(
       p * 0.42 +
         e * 0.28 +
-        (section.labels.includes("likely_hook_candidate") ? 0.14 : 0) +
+        hookLabelBonus +
         sonicDensityProxy * 0.08 +
         beatBonus * 0.08,
     );
     const entryQuality = clamp01(
-      (1 - Math.abs(e - 0.58)) * 0.38 +
-        introBonus +
-        hookStrength * 0.22 +
+      (1 - Math.abs(e - 0.65)) * 0.32 +
+        showcaseEntryBonus +
+        hookStrength * 0.28 +
         boundaryBonus +
         beatBonus +
         phraseBonus +
         instrumentalBonus,
     );
     const exitQuality = clamp01(
-      (1 - e) * 0.22 +
+      (1 - e) * 0.2 +
         outroBonus +
         boundaryBonus +
         beatBonus +
         phraseBonus +
         instrumentalBonus +
+        (section.endSec <= duration * 0.8 && phrase.alignment >= 0.45 ? 0.08 : 0) +
         (section.labels.includes("low_energy_reset_section") ? 0.22 : 0) +
         section.confidence * 0.15,
     );
@@ -1823,6 +1834,14 @@ function computeSectionPairTransition(
 
   const tempoBlendPenalty = tempo.score < 0.68 ? (0.68 - tempo.score) * 0.55 : 0;
   const tempoCutBoost = tempo.score < 0.68 ? (0.68 - tempo.score) * 0.42 : 0;
+  const coldIntroEntryPenalty =
+    toSection.startSec <= 1 && (toTrack.profile.durationSec || 0) > 45 ? 0.22 : 0;
+  const showcaseEntryLift =
+    toSection.labels.includes("drop_section") ||
+    toSection.labels.includes("chorus_like_section") ||
+    toSection.labels.includes("dynamic_lift_section")
+      ? 0.07
+      : 0;
 
   const smoothBlend = clamp01(
     energyContinuity * 0.14 +
@@ -1832,9 +1851,11 @@ function computeSectionPairTransition(
       phraseAlignment * 0.1 +
       brightnessCompatibility * 0.08 +
       densityCompatibility * 0.04 +
-      sectionBoundaryQuality * 0.08 -
+      sectionBoundaryQuality * 0.08 +
+      showcaseEntryLift -
       vocalCollisionRisk * 0.38 -
-      tempoBlendPenalty,
+      tempoBlendPenalty -
+      coldIntroEntryPenalty,
   );
   const hardCut = clamp01(
     sectionBoundaryQuality * 0.32 +
@@ -1843,13 +1864,17 @@ function computeSectionPairTransition(
       phraseAlignment * 0.1 +
       toScore.scores.entryQuality * 0.16 +
       (fromScore.scores.exitQuality > 0.65 ? 0.08 : 0) +
-      tempoCutBoost -
-      vocalCollisionRisk * 0.12,
+      tempoCutBoost +
+      showcaseEntryLift -
+      vocalCollisionRisk * 0.12 -
+      coldIntroEntryPenalty,
   );
   const energyLift = clamp01(
     Math.max(0, energyDiff) * 0.55 +
       toScore.scores.buildUsefulness * 0.25 +
-      toScore.scores.entryQuality * 0.2,
+      toScore.scores.entryQuality * 0.2 +
+      showcaseEntryLift -
+      coldIntroEntryPenalty,
   );
   const energyDrop = clamp01(
     Math.max(0, -energyDiff) * 0.55 +
@@ -1862,13 +1887,20 @@ function computeSectionPairTransition(
       energyContrast * 0.14 +
       sectionBoundaryQuality * 0.1 +
       tempoCutBoost * 0.9 +
-      (vocalCollisionRisk >= 0.3 ? 0.14 : 0),
+      (vocalCollisionRisk >= 0.3 ? 0.14 : 0) -
+      coldIntroEntryPenalty * 0.5,
   );
   const buildTransition = clamp01(
-    energyLift * 0.55 + toScore.scores.hookStrength * 0.25 + tempo.score * 0.2,
+    energyLift * 0.55 +
+      toScore.scores.hookStrength * 0.25 +
+      tempo.score * 0.2 -
+      coldIntroEntryPenalty * 0.6,
   );
   const finaleLaunch = clamp01(
-    toScore.scores.finalePotential * 0.55 + energyLift * 0.25 + hardCut * 0.2,
+    toScore.scores.finalePotential * 0.55 +
+      energyLift * 0.25 +
+      hardCut * 0.2 -
+      coldIntroEntryPenalty,
   );
   const surpriseContrast = clamp01(
     energyContrast * 0.28 +
