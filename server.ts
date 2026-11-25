@@ -4384,44 +4384,89 @@ app.post("/api/apply-transition", async (req, res) => {
     let fromStart = previewWindow.fromStartSec;
     let toStart = previewWindow.toStartSec;
 
-    // === Beat Snapping (if requested and we have beat data) ===
+    // === Beat & Downbeat Snapping (if requested and we have beat data) ===
     let beatSnapNotes = "";
     if (useBeatAlign) {
+      const fromSection = fromIntelligence?.sections?.find(
+        (s: any) => s.sectionId === fromSectionId,
+      );
+      const toSection = toIntelligence?.sections?.find(
+        (s: any) => s.sectionId === toSectionId,
+      );
+      const fromMinExit = Math.max(
+        transitionDuration,
+        fromSection ? fromSection.startSec : transitionDuration,
+      );
+      const fromMaxExit = Math.min(
+        previewWindow.maxSafeFromExitSec,
+        fromSection ? fromSection.endSec : previewWindow.maxSafeFromExitSec,
+      );
+      const toMinEntry = Math.max(0, toSection ? toSection.startSec : 0);
+      const toMaxEntry = Math.min(
+        previewWindow.maxSafeToStartSec,
+        toSection ? toSection.endSec : previewWindow.maxSafeToStartSec,
+      );
+
+      const snapBoundedDownbeat = (
+        targetSec: number,
+        beatsList: unknown,
+        minBound: number,
+        maxBound: number,
+      ) => {
+        if (!Array.isArray(beatsList) || !beatsList.length || minBound > maxBound) {
+          return null;
+        }
+        const boundedBeats = beatsList
+          .map((value, idx) => ({ time: Number(value), isDownbeat: idx % 4 === 0 }))
+          .filter(
+            (b) =>
+              Number.isFinite(b.time) &&
+              b.time >= minBound - 0.0005 &&
+              b.time <= maxBound + 0.0005,
+          );
+        const downbeats = boundedBeats.filter((b) => b.isDownbeat).map((b) => b.time);
+        if (downbeats.length > 0) {
+          const dbSnap = snapToNearestBeat(targetSec, downbeats);
+          if (dbSnap.distance < 0.85) {
+            return { snappedTime: dbSnap.snappedTime, distance: dbSnap.distance, kind: "downbeat" as const };
+          }
+        }
+        const allBeats = boundedBeats.map((b) => b.time);
+        if (allBeats.length > 0) {
+          const bSnap = snapToNearestBeat(targetSec, allBeats);
+          if (bSnap.distance < 0.45) {
+            return { snappedTime: bSnap.snappedTime, distance: bSnap.distance, kind: "beat" as const };
+          }
+        }
+        return null;
+      };
+
       const fromBeats =
         fromIntelligence?.localFacts?.find((f: any) => f.name === "beat_grid")
           ?.value || [];
+      const fromSnap = snapBoundedDownbeat(
+        fromStart + transitionDuration,
+        fromBeats,
+        fromMinExit,
+        fromMaxExit,
+      );
+      if (fromSnap) {
+        fromStart = fromSnap.snappedTime - transitionDuration;
+        beatSnapNotes += ` Snapped exit to nearest ${fromSnap.kind} (offset ${fromSnap.distance.toFixed(3)}s).`;
+      }
+
       const toBeats =
         toIntelligence?.localFacts?.find((f: any) => f.name === "beat_grid")
           ?.value || [];
-
-      const fromBeatsArray = Array.isArray(fromBeats) ? fromBeats : [];
-      if (fromBeatsArray.length > 0) {
-        const snap = snapToNearestBeat(
-          fromStart + transitionDuration,
-          fromBeatsArray,
-        );
-        if (
-          snap.distance < 0.25 &&
-          snap.snappedTime >= transitionDuration &&
-          snap.snappedTime <= previewWindow.maxSafeFromExitSec
-        ) {
-          // only snap if reasonably close
-          fromStart = snap.snappedTime - transitionDuration;
-          beatSnapNotes += ` Snapped exit to nearest beat (offset ${snap.distance.toFixed(3)}s).`;
-        }
-      }
-
-      const toBeatsArray = Array.isArray(toBeats) ? toBeats : [];
-      if (toBeatsArray.length > 0) {
-        const snap = snapToNearestBeat(toStart, toBeatsArray);
-        if (
-          snap.distance < 0.25 &&
-          snap.snappedTime >= 0 &&
-          snap.snappedTime <= previewWindow.maxSafeToStartSec
-        ) {
-          toStart = snap.snappedTime;
-          beatSnapNotes += ` Snapped entry to nearest beat (offset ${snap.distance.toFixed(3)}s).`;
-        }
+      const toSnap = snapBoundedDownbeat(
+        toStart,
+        toBeats,
+        toMinEntry,
+        toMaxEntry,
+      );
+      if (toSnap) {
+        toStart = toSnap.snappedTime;
+        beatSnapNotes += ` Snapped entry to nearest ${toSnap.kind} (offset ${toSnap.distance.toFixed(3)}s).`;
       }
     }
 
@@ -4500,6 +4545,7 @@ app.post("/api/apply-transition", async (req, res) => {
       outputLabel: "joined",
       duration: transitionDuration,
       style,
+      leftDurationSec: transitionDuration,
     });
     const filterComplex =
       `[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start=${fromStart}:duration=${transitionDuration},asetpts=PTS-STARTPTS,${buildConstantLevelFilter(levelMatch.fromGainDb)}[a0];` +
@@ -5722,8 +5768,13 @@ app.post("/api/render-review-candidate", async (req, res) => {
 
       // Compile the same canonical sequential join graph used by transition previews.
       let currentLabel = "seg_0";
+      let currentDurationSec = Math.max(
+        0,
+        (segments[0].end ?? segments[0].start) - segments[0].start,
+      );
       for (let i = 0; i < xfadeDurations.length; i++) {
         const d = xfadeDurations[i];
+        const nextSeg = segments[i + 1];
         const nextLabel = `seg_${i + 1}`;
         const style = joinStyles[i] || "smooth_blend";
         const xfadeLabel = `xfade_${i}`;
@@ -5734,9 +5785,19 @@ app.post("/api/render-review-candidate", async (req, res) => {
             outputLabel: xfadeLabel,
             duration: d,
             style,
+            leftDurationSec: currentDurationSec,
           }),
         );
         currentLabel = xfadeLabel;
+        const nextDurationSec =
+          nextSeg.end !== null && nextSeg.end !== undefined
+            ? Math.max(0, nextSeg.end - nextSeg.start)
+            : Math.max(
+                d,
+                (trackDurationMap[nextSeg.trackId] ?? nextSeg.start + d) -
+                  nextSeg.start,
+              );
+        currentDurationSec = Math.max(d, currentDurationSec + nextDurationSec - d);
       }
 
       // SINGLE final master processing (loudnorm + limiter) applied exactly once to the end of the chain

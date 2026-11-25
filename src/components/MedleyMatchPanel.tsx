@@ -13,6 +13,39 @@ import type {
   TransitionScore,
 } from "../engine/medleyIntelligence";
 
+const INTERNAL_GUARDRAIL_WARNINGS = new Set([
+  "key_is_local_chroma_estimate_not_confirmed_fact",
+  "key_is_estimated_locally_not_confirmed",
+  "lyrics_not_available_unless_user_provides_them",
+  "emotional_roles_are_proxies_from_energy_density_and_dynamics",
+  "local_facts_and_heuristic_guesses_are_separate_layers",
+  "do_not_invent_key_lyrics_or_song_meaning",
+  "phrase_boundaries_are_inferred_from_tempo_grid",
+  "bar_phase_is_not_musicologically_confirmed",
+  "structural_role_is_confidence_rated_local_estimate",
+  "scores_are_heuristic_not_musical_facts",
+  "section_label_is_heuristic",
+]);
+
+const ACTIONABLE_WARNING_LABELS: Record<string, string> = {
+  key_not_detected_locally: "One or more tracks lack a clear musical key center (using energy & beat matching)",
+  key_confidence_low: "Musical key estimate has low confidence on guitar-heavy/modal sections",
+  beat_grid_confidence_low: "Beat grid confidence is low — rhythmic hard/echo cuts preferred over long blends",
+  tempo_estimate_missing_or_uncertain: "Tempo estimate uncertain on one or more tracks",
+  tempo_gap_may_need_manual_transition: "Large BPM gap detected between tracks — using non-clashing drop/echo joins",
+  phrase_grid_confidence_low: "Phrase grid confidence is low",
+};
+
+function filterUserFacingWarnings(warnings: string[]): string[] {
+  return warnings
+    .filter(
+      (warning) =>
+        !INTERNAL_GUARDRAIL_WARNINGS.has(warning) &&
+        !warning.startsWith("taste_model_v1:"),
+    )
+    .map((warning) => ACTIONABLE_WARNING_LABELS[warning] ?? warning.replace(/_/g, " "));
+}
+
 function pct(value: number) {
   return `${Math.round(value * 100)}%`;
 }
@@ -52,12 +85,12 @@ const TopSection: React.FC<{ score: SectionScore }> = ({ score }) => {
         <ScorePill label="Finale" value={score.scores.finalePotential} />
         <ScorePill label="Beat" value={score.scores.beatAlignment ?? 0} />
       </div>
-      {score.warnings.length > 0 && (
+      {filterUserFacingWarnings(score.warnings).length > 0 && (
         <div
           className="mt-2 text-[10px] text-amber-300/80 truncate"
-          title={score.warnings.join(", ")}
+          title={filterUserFacingWarnings(score.warnings).join(", ")}
         >
-          {score.warnings.slice(0, 2).join(", ")}
+          {filterUserFacingWarnings(score.warnings).slice(0, 2).join(", ")}
         </div>
       )}
     </div>
@@ -246,15 +279,17 @@ export default function MedleyMatchPanel({
           </div>
         </section>
 
-        {design.warnings.length > 0 && (
+        {filterUserFacingWarnings(design.warnings).length > 0 && (
           <section className="border border-amber-500/20 bg-amber-500/5 rounded-md p-3">
             <div className="text-[10px] uppercase tracking-widest text-amber-300 mb-2 font-semibold flex items-center gap-2">
-              <AlertTriangle className="w-3.5 h-3.5" /> Warnings
+              <AlertTriangle className="w-3.5 h-3.5" /> Audio Analysis Notes
             </div>
             <ul className="space-y-1 text-[10px] text-amber-100/70">
-              {design.warnings.slice(0, 5).map((warning) => (
-                <li key={warning}>{warning.replace(/_/g, " ")}</li>
-              ))}
+              {filterUserFacingWarnings(design.warnings)
+                .slice(0, 4)
+                .map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
             </ul>
           </section>
         )}

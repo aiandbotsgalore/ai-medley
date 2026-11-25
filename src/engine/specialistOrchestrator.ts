@@ -421,23 +421,97 @@ export function buildDeterministicProjectBrief(
   return validateProjectBriefContext(brief, context).length ? null : brief;
 }
 
-function styleForTransitionType(
-  type: MedleyDesignPayload["transitionMatrixSummary"][number]["transitionType"],
-): ArrangementPlan["transitions"][number]["style"] {
-  switch (type) {
-    case "hard_cut":
-    case "surprise_contrast":
-    case "finale_launch":
-      return "dramatic_cut";
-    case "energy_lift":
-    case "build_transition":
-      return "energy_ramp";
-    case "energy_drop":
-    case "reset_moment":
-      return "reset_moment";
-    default:
-      return "smooth_blend";
+function selectValidatedTransitionParams(
+  transition: MedleyDesignPayload["transitionMatrixSummary"][number],
+  maxSegmentBoundSec?: number,
+): {
+  style: ArrangementPlan["transitions"][number]["style"];
+  duration: number;
+} {
+  const scores = transition.scores;
+  let style: ArrangementPlan["transitions"][number]["style"] = "smooth_blend";
+  let desiredDuration = 4;
+
+  if (
+    transition.transitionType === "hard_cut" ||
+    transition.transitionType === "surprise_contrast" ||
+    transition.transitionType === "finale_launch"
+  ) {
+    style = "dramatic_cut";
+    desiredDuration = 0.6;
+  } else if (
+    transition.transitionType === "energy_drop" ||
+    transition.transitionType === "reset_moment" ||
+    (scores?.tempoCompatibility ?? 1) < 0.62
+  ) {
+    style = "reset_moment";
+    desiredDuration = 2;
+  } else if (
+    transition.transitionType === "energy_lift" ||
+    transition.transitionType === "build_transition"
+  ) {
+    style = "energy_ramp";
+    desiredDuration = 3.5;
+  } else if (
+    (scores?.harmonicCompatibility ?? 0) >= 0.74 &&
+    (scores?.tempoCompatibility ?? 0) >= 0.72
+  ) {
+    style = "harmonic_blend";
+    desiredDuration = 5;
+  } else if (
+    (scores?.beatAlignment ?? 0) >= 0.65 &&
+    (scores?.tempoCompatibility ?? 0) >= 0.75
+  ) {
+    style = "beat_aligned";
+    desiredDuration = 4.5;
   }
+
+  const maxAllowed =
+    typeof maxSegmentBoundSec === "number" && Number.isFinite(maxSegmentBoundSec)
+      ? Math.max(0.5, Math.min(desiredDuration, Math.floor(maxSegmentBoundSec * 2) / 2))
+      : desiredDuration;
+
+  return {
+    style,
+    duration: Math.min(desiredDuration, maxAllowed, Math.max(0.5, transition.fromExitSec)),
+  };
+}
+
+function compileVariantTransitions(
+  transitions: MedleyDesignPayload["transitionMatrixSummary"],
+  durationsByTrackId: ReadonlyMap<string, number>,
+): ArrangementPlan["transitions"] {
+  return transitions.map((transition, index) => {
+    const previous = index > 0 ? transitions[index - 1] : null;
+    const next = index < transitions.length - 1 ? transitions[index + 1] : null;
+    const leftAvail = previous
+      ? transition.fromExitSec - previous.toEntrySec
+      : transition.fromExitSec;
+    const toDuration = durationsByTrackId.get(transition.toTrackId);
+    const rightAvail = next
+      ? next.fromExitSec - transition.toEntrySec
+      : toDuration !== undefined
+        ? toDuration - transition.toEntrySec - 0.125
+        : 30;
+    const { style, duration } = selectValidatedTransitionParams(
+      transition,
+      Math.max(0.5, Math.min(leftAvail, rightAvail)),
+    );
+    return {
+      transitionId: `validated-transition-${index + 1}`,
+      transitionCandidateId: createTransitionCandidateAuthority(transition),
+      fromTrackId: transition.fromTrackId,
+      fromSectionId: transition.fromSectionId,
+      toTrackId: transition.toTrackId,
+      toSectionId: transition.toSectionId,
+      fromExitSec: transition.fromExitSec,
+      toEntrySec: transition.toEntrySec,
+      duration,
+      style,
+      beatAlign: transition.transitionType !== "hard_cut",
+      notes: "Locally measured transition candidate",
+    };
+  });
 }
 
 /**
@@ -703,7 +777,6 @@ export type ValidatedArrangementOption = {
   plan: ArrangementPlan;
 };
 
-const VALIDATED_TRANSITION_DURATION_SEC = 4;
 const MAX_VARIANTS_PER_TERMINAL = 1_024;
 const MAX_ARRANGEMENT_VARIANTS = 8_192;
 
@@ -874,9 +947,10 @@ export function buildValidatedArrangementOptions(
             const segmentDurationSec = previous
               ? transition.fromExitSec - previous.toEntrySec
               : transition.fromExitSec;
+            const { duration: estDuration } = selectValidatedTransitionParams(transition);
             if (
               (previous &&
-                segmentDurationSec < VALIDATED_TRANSITION_DURATION_SEC) ||
+                segmentDurationSec < Math.max(estDuration, 0.5)) ||
               (maximumTrackSegmentSec !== null &&
                 segmentDurationSec > maximumTrackSegmentSec)
             ) {
@@ -895,7 +969,7 @@ export function buildValidatedArrangementOptions(
               partialDurationSec:
                 variant.partialDurationSec +
                 segmentDurationSec -
-                VALIDATED_TRANSITION_DURATION_SEC,
+                estDuration,
             }];
           });
         });
@@ -922,20 +996,10 @@ export function buildValidatedArrangementOptions(
         projectId: projectBrief.projectId,
         strategy: "Locally validated arrangement option",
         orderedTrackIds,
-        transitions: variant.transitions.map((transition, index) => ({
-          transitionId: `validated-transition-${index + 1}`,
-          transitionCandidateId: createTransitionCandidateAuthority(transition),
-          fromTrackId: transition.fromTrackId,
-          fromSectionId: transition.fromSectionId,
-          toTrackId: transition.toTrackId,
-          toSectionId: transition.toSectionId,
-          fromExitSec: transition.fromExitSec,
-          toEntrySec: transition.toEntrySec,
-          duration: VALIDATED_TRANSITION_DURATION_SEC,
-          style: styleForTransitionType(transition.transitionType),
-          beatAlign: transition.transitionType !== "hard_cut",
-          notes: "Locally measured transition candidate",
-        })),
+        transitions: compileVariantTransitions(
+          variant.transitions,
+          context.durationsByTrackId,
+        ),
         confidence: Math.min(1, variant.score / Math.max(1, orderedTrackIds.length - 1)),
         warnings: ["Every transition is copied from locally measured candidate data."],
       });
@@ -1098,9 +1162,10 @@ export function resolveAchievableTargetDurationSec(
             const segmentDurationSec = previous
               ? transition.fromExitSec - previous.toEntrySec
               : transition.fromExitSec;
+            const { duration: estDuration } = selectValidatedTransitionParams(transition);
             if (
               previous
-                ? segmentDurationSec < VALIDATED_TRANSITION_DURATION_SEC
+                ? segmentDurationSec < Math.max(estDuration, 0.5)
                 : segmentDurationSec <= 0
             ) {
               return [];
@@ -1118,7 +1183,7 @@ export function resolveAchievableTargetDurationSec(
               partialDurationSec:
                 variant.partialDurationSec +
                 segmentDurationSec -
-                VALIDATED_TRANSITION_DURATION_SEC,
+                estDuration,
             }];
           });
         });
@@ -1145,20 +1210,10 @@ export function resolveAchievableTargetDurationSec(
           projectId: initialBrief.projectId,
           strategy: "Locally validated arrangement option",
           orderedTrackIds,
-          transitions: variant.transitions.map((transition, index) => ({
-            transitionId: `validated-transition-${index + 1}`,
-            transitionCandidateId: createTransitionCandidateAuthority(transition),
-            fromTrackId: transition.fromTrackId,
-            fromSectionId: transition.fromSectionId,
-            toTrackId: transition.toTrackId,
-            toSectionId: transition.toSectionId,
-            fromExitSec: transition.fromExitSec,
-            toEntrySec: transition.toEntrySec,
-            duration: VALIDATED_TRANSITION_DURATION_SEC,
-            style: styleForTransitionType(transition.transitionType),
-            beatAlign: transition.transitionType !== "hard_cut",
-            notes: "Locally measured transition candidate",
-          })),
+          transitions: compileVariantTransitions(
+            variant.transitions,
+            initialContext.durationsByTrackId,
+          ),
           confidence: Math.min(1, variant.score / Math.max(1, orderedTrackIds.length - 1)),
           warnings: ["Every transition is copied from locally measured candidate data."],
         });

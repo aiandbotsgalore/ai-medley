@@ -454,7 +454,7 @@ export function scoreTempoCompatibility(a: number | null, b: number | null) {
     Math.abs(a * 1.5 - b),
     Math.abs(a / 1.5 - b),
     Math.abs(b * 1.5 - a),
-    Math.abs(b / 2 - a),
+    Math.abs(b / 1.5 - a),
   );
   let relation: "direct" | "half_double" | "metric_modulation_3_2" = "direct";
   let bestDiff = diff;
@@ -1821,25 +1821,30 @@ function computeSectionPairTransition(
     (fromScore.scores.exitQuality + toScore.scores.entryQuality) / 2,
   );
 
+  const tempoBlendPenalty = tempo.score < 0.68 ? (0.68 - tempo.score) * 0.55 : 0;
+  const tempoCutBoost = tempo.score < 0.68 ? (0.68 - tempo.score) * 0.42 : 0;
+
   const smoothBlend = clamp01(
     energyContinuity * 0.14 +
-      tempo.score * 0.18 +
+      tempo.score * 0.22 +
       harmonic.score * 0.19 +
       beatAlignment * 0.15 +
       phraseAlignment * 0.1 +
-      brightnessCompatibility * 0.1 +
-      densityCompatibility * 0.06 +
+      brightnessCompatibility * 0.08 +
+      densityCompatibility * 0.04 +
       sectionBoundaryQuality * 0.08 -
-      vocalCollisionRisk * 0.28,
+      vocalCollisionRisk * 0.38 -
+      tempoBlendPenalty,
   );
   const hardCut = clamp01(
-    sectionBoundaryQuality * 0.36 +
-      energyContrast * 0.22 +
+    sectionBoundaryQuality * 0.32 +
+      energyContrast * 0.2 +
       beatAlignment * 0.14 +
       phraseAlignment * 0.1 +
-      toScore.scores.entryQuality * 0.18 +
-      (fromScore.scores.exitQuality > 0.65 ? 0.1 : 0) -
-      vocalCollisionRisk * 0.14,
+      toScore.scores.entryQuality * 0.16 +
+      (fromScore.scores.exitQuality > 0.65 ? 0.08 : 0) +
+      tempoCutBoost -
+      vocalCollisionRisk * 0.12,
   );
   const energyLift = clamp01(
     Math.max(0, energyDiff) * 0.55 +
@@ -1852,10 +1857,12 @@ function computeSectionPairTransition(
       sectionBoundaryQuality * 0.15,
   );
   const resetMoment = clamp01(
-    fromScore.scores.resetUsefulness * 0.45 +
-      toScore.scores.entryQuality * 0.3 +
-      energyContrast * 0.15 +
-      sectionBoundaryQuality * 0.1,
+    fromScore.scores.resetUsefulness * 0.4 +
+      toScore.scores.entryQuality * 0.26 +
+      energyContrast * 0.14 +
+      sectionBoundaryQuality * 0.1 +
+      tempoCutBoost * 0.9 +
+      (vocalCollisionRisk >= 0.3 ? 0.14 : 0),
   );
   const buildTransition = clamp01(
     energyLift * 0.55 + toScore.scores.hookStrength * 0.25 + tempo.score * 0.2,

@@ -18,6 +18,7 @@ interface ConfigPanelProps {
 export type ProviderId = "gemini" | "openrouter" | "cheaper-inference";
 export type AudioAnalysisMode = "local" | "clips" | "ask" | "cloud";
 export type ModelMode = "automatic" | "manual";
+export type MedleyStyle = MedleyConfig["style"];
 export type AutomaticStrategy = "all-selected" | "ai-best-mix";
 export type AiBestMixTrackPriority = "must" | "prefer" | "optional";
 export type CheaperInferenceTierPreset =

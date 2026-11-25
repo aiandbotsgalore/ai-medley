@@ -130,7 +130,6 @@ await assert.rejects(
     delay: async () => {},
   }),
   GeminiAudioReviewError,
-  OpenRouterAudioReviewError,
 );
 
 let openRouterRequest: any = null;

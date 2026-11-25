@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 import {
   AlertCircle,
@@ -60,6 +61,7 @@ function CandidateTab({
   onSelect,
   onKeyDown,
 }: {
+  key?: string;
   candidate: CandidateReviewItem;
   active: boolean;
   onSelect: () => void;
@@ -553,7 +555,7 @@ export default function CandidateReviewPanel({
     }
   };
 
-  const handleWaveformClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleWaveformClick = (e: MouseEvent<HTMLDivElement>) => {
     if (!waveformRef.current) return;
     const rect = waveformRef.current.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -561,7 +563,7 @@ export default function CandidateReviewPanel({
     seekTo(targetTime);
   };
 
-  const handleWaveformMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleWaveformMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     if (!waveformRef.current) return;
     const rect = waveformRef.current.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));

@@ -935,6 +935,16 @@ export function findNearestVocalRestBoundary(
   };
 }
 
+function isRelativeKeyPair(
+  a: { keyIndex: number; scale: "major" | "minor" },
+  b: { keyIndex: number; scale: "major" | "minor" },
+) {
+  if (a.scale === b.scale) return false;
+  const minorIdx = a.scale === "minor" ? a.keyIndex : b.keyIndex;
+  const majorIdx = a.scale === "major" ? a.keyIndex : b.keyIndex;
+  return (minorIdx + 3) % 12 === majorIdx;
+}
+
 function estimateKey(chroma: number[]) {
   const keys = [
     "C",
@@ -956,7 +966,13 @@ function estimateKey(chroma: number[]) {
   const minor = [
     6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
   ];
+  const chromaSpread = Math.max(...chroma) - Math.min(...chroma);
+  if (chromaSpread <= 1e-6) {
+    return { keyEstimate: null, scale: null, confidence: 0.12 };
+  }
+
   const scores: Array<{
+    keyIndex: number;
     key: string;
     scale: "major" | "minor";
     score: number;
@@ -973,22 +989,35 @@ function estimateKey(chroma: number[]) {
         const profileIndex = (index - root + 12) % 12;
         return sum + value * centeredProfile[profileIndex];
       }, 0);
-      scores.push({ key: keys[root], scale, score });
+      scores.push({ keyIndex: root, key: keys[root], scale, score });
     }
   }
 
   scores.sort((a, b) => b.score - a.score);
   const best = scores[0];
   const second = scores[1];
-  const confidence = clamp01(
+  if (!best || best.score <= 0) {
+    return { keyEstimate: null, scale: null, confidence: 0.12 };
+  }
+  const secondDistinct =
+    scores.find((candidate, index) => index > 0 && !isRelativeKeyPair(best, candidate)) ??
+    second;
+  const rawSeparation = clamp01(
     (best.score - second.score) / (Math.abs(best.score) + 1e-6),
   );
-  if (!best || confidence < 0.08)
+  const distinctSeparation = clamp01(
+    (best.score - secondDistinct.score) / (Math.abs(best.score) + 1e-6),
+  );
+  if (rawSeparation < 0.015 && distinctSeparation < 0.04) {
     return { keyEstimate: null, scale: null, confidence: 0.12 };
+  }
+  const confidence = round(
+    clamp01(Math.min(0.84, rawSeparation * 0.55 + distinctSeparation * 0.45 + 0.16)),
+  );
   return {
     keyEstimate: `${best.key} ${best.scale}`,
     scale: best.scale,
-    confidence: round(Math.min(0.72, confidence + 0.18)),
+    confidence,
   };
 }
 
@@ -1660,6 +1689,9 @@ function buildSegments(input: {
     const startBeat = nearestBeat(startSec, beats);
     const endBeat = nearestBeat(endSec, beats);
     const beatAligned = startBeat.distance <= 0.12 || endBeat.distance <= 0.12;
+    const barTimes = beats.filter((_beat, index) => index % 4 === 0);
+    const startBar = nearestBeat(startSec, barTimes);
+    const endBar = nearestBeat(endSec, barTimes);
     const phraseTimes = phraseGrid.boundaries.map(
       (boundary) => boundary.timeSec,
     );
@@ -1668,7 +1700,7 @@ function buildSegments(input: {
     const nearestPhrase =
       startPhrase.distance <= endPhrase.distance ? startPhrase : endPhrase;
     const phraseAligned =
-      phraseGrid.confidence >= 0.35 && nearestPhrase.distance <= 0.35;
+      phraseGrid.confidence >= 0.35 && nearestPhrase.distance <= 1.0;
     const vocalWindows = vocalActivity.windows.filter(
       (window) => window.startSec < endSec && window.endSec > startSec,
     );
@@ -1693,20 +1725,24 @@ function buildSegments(input: {
         .map((window) => window.density),
     );
     const roundedStartSec = round(
-      startPhrase.distance <= 0.35 && startPhrase.time !== null
+      startPhrase.distance <= 1.0 && startPhrase.time !== null
         ? startPhrase.time
-        : startBeat.distance <= 0.18 && startBeat.time !== null
-          ? startBeat.time
-          : startSec,
-      1,
+        : startBar.distance <= 0.65 && startBar.time !== null
+          ? startBar.time
+          : startBeat.distance <= 0.25 && startBeat.time !== null
+            ? startBeat.time
+            : startSec,
+      3,
     );
     const roundedEndSec = round(
-      endPhrase.distance <= 0.35 && endPhrase.time !== null
+      endPhrase.distance <= 1.0 && endPhrase.time !== null
         ? endPhrase.time
-        : endBeat.distance <= 0.18 && endBeat.time !== null
-          ? endBeat.time
-          : endSec,
-      1,
+        : endBar.distance <= 0.65 && endBar.time !== null
+          ? endBar.time
+          : endBeat.distance <= 0.25 && endBeat.time !== null
+            ? endBeat.time
+            : endSec,
+      3,
     );
     const enrichedLabels = [
       ...labels,
