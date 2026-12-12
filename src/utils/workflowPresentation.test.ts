@@ -86,4 +86,60 @@ const reconnecting = deriveWorkflowPresentation({
 });
 assert.match(reconnecting.connectionNotice ?? "", /preserved drafts are unaffected/i);
 
+const runningOverStaleReview = deriveWorkflowPresentation({
+  ...base,
+  status: "running",
+  review,
+  currentPhase: "APPLYING BATCH TWEAKS",
+});
+assert.equal(runningOverStaleReview.stageId, "render");
+assert.equal(runningOverStaleReview.tone, "active");
+assert.notEqual(runningOverStaleReview.title, review.title);
+
+const runningOverFinalizedReview = deriveWorkflowPresentation({
+  ...base,
+  status: "running",
+  review: {
+    ...review,
+    status: "finalized",
+    title: "Final MP3 created successfully",
+    final: { integrityVerified: true },
+  } as CandidateReviewProjection,
+  currentPhase: "POLISHING TRANSITIONS (PASS 1/4)",
+});
+assert.equal(runningOverFinalizedReview.stageId, "render");
+assert.equal(runningOverFinalizedReview.isVerifiedFinal, false);
+assert.match(runningOverFinalizedReview.title, /Polishing rough transitions.*Pass 1\/4/i);
+assert.match(
+  runningOverFinalizedReview.preservedWork ?? "",
+  /none of your 3 draft slots are used/i,
+);
+
+const seamRepairPhase = deriveWorkflowPresentation({
+  ...base,
+  status: "running",
+  currentPhase: "seam_repair",
+});
+assert.equal(seamRepairPhase.stageId, "render");
+assert.equal(seamRepairPhase.title, "Polishing rough transitions");
+assert.match(
+  seamRepairPhase.message,
+  /Testing cleaner seam strategies locally/i,
+);
+assert.match(
+  seamRepairPhase.preservedWork ?? "",
+  /none of your 3 draft slots are used/i,
+);
+
+const polishingTransitions = deriveWorkflowPresentation({
+  ...base,
+  status: "running",
+  currentPhase: "POLISHING TRANSITIONS",
+});
+assert.equal(polishingTransitions.stageId, "render");
+assert.match(
+  polishingTransitions.preservedWork ?? "",
+  /none of your 3 draft slots are used/i,
+);
+
 console.log("workflowPresentation tests passed");

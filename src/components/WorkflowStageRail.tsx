@@ -15,34 +15,31 @@ export default function WorkflowStageRail({
   return (
     <section
       aria-label="Medley session progress"
-      className="session-tape border-b border-white/8 bg-[var(--surface-deep)] px-4 py-3 sm:px-6"
+      className="session-tape shrink-0 border-b border-white/8 bg-[var(--surface-deep)] px-4 py-2.5 sm:px-6"
     >
-      <div className="mx-auto flex max-w-[1600px] items-center gap-4">
-        <div className="hidden min-w-0 flex-1 lg:block">
-          <p className="text-sm font-semibold text-[var(--text-primary)]">
-            {presentation.title}
-          </p>
-          <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
-            {presentation.message}
-          </p>
-        </div>
-        <ol className="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] lg:max-w-3xl [&::-webkit-scrollbar]:hidden">
+      <div className="mx-auto max-w-[1600px]">
+        <ol className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:gap-2 [&::-webkit-scrollbar]:hidden">
           {WORKFLOW_STAGES.map((stage, index) => {
             const isCurrent = index === presentation.stageIndex;
             const isComplete =
               index < presentation.stageIndex ||
               (index === WORKFLOW_STAGES.length - 1 &&
                 presentation.isVerifiedFinal);
+            const isLast = index === WORKFLOW_STAGES.length - 1;
             return (
               <li
                 key={stage.id}
                 aria-current={isCurrent ? "step" : undefined}
-                className="flex min-w-0 flex-1 items-center"
+                className={
+                  isLast
+                    ? "flex shrink-0 items-center"
+                    : "flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2"
+                }
               >
-                <div className="flex min-w-max items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <span
                     aria-hidden="true"
-                    className={`grid h-6 w-6 place-items-center rounded-full border ${
+                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border ${
                       isComplete
                         ? "border-[var(--signal-verified)] bg-[var(--signal-verified)] text-[var(--surface-deep)]"
                         : isCurrent
@@ -67,14 +64,14 @@ export default function WorkflowStageRail({
                           : "text-[var(--text-muted)]"
                     }`}
                   >
-                    <span className="sm:hidden">{stage.shortLabel}</span>
-                    <span className="hidden sm:inline">{stage.label}</span>
+                    <span className="md:hidden">{stage.shortLabel}</span>
+                    <span className="hidden md:inline">{stage.label}</span>
                   </span>
                 </div>
-                {index < WORKFLOW_STAGES.length - 1 && (
+                {!isLast && (
                   <span
                     aria-hidden="true"
-                    className={`mx-2 h-px min-w-4 flex-1 ${
+                    className={`h-px min-w-3 flex-1 ${
                       index < presentation.stageIndex
                         ? "bg-[var(--signal-verified)]/65"
                         : "bg-white/10"

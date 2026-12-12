@@ -5,6 +5,7 @@ import {
   TransitionPreviewArtifactSchema,
   TransitionExecutionRequestSchema,
   chooseBestCandidate,
+  computeTargetDurationToleranceSec,
   estimateArrangementDurationSec,
   formatValidationIssues,
   measureProviderRequest,
@@ -259,6 +260,62 @@ assert.match(
   }).join("; "),
   /trackBalance: a is planned for 213\.0s/i,
 );
+
+// Track Share Fairness Rule: never squeeze a closing song into a 14s sliver
+// while letting another song hog 5+ minutes of a 10-minute 4-track medley.
+const squeezedFinalePlan = ArrangementPlanSchema.parse({
+  ...plan,
+  orderedTrackIds: ["t1", "t2", "t3", "t4"],
+  transitions: [
+    {
+      ...plan.transitions[0],
+      transitionId: "tr-1",
+      transitionCandidateId: createTransitionCandidateAuthority({
+        fromTrackId: "t1", fromSectionId: "t1-1", toTrackId: "t2", toSectionId: "t2-1",
+        fromExitSec: 176, toEntrySec: 0,
+      }),
+      fromTrackId: "t1", fromSectionId: "t1-1", toTrackId: "t2", toSectionId: "t2-1",
+      fromExitSec: 176, toEntrySec: 0, duration: 5,
+    },
+    {
+      ...plan.transitions[0],
+      transitionId: "tr-2",
+      transitionCandidateId: createTransitionCandidateAuthority({
+        fromTrackId: "t2", fromSectionId: "t2-1", toTrackId: "t3", toSectionId: "t3-1",
+        fromExitSec: 336, toEntrySec: 0,
+      }),
+      fromTrackId: "t2", fromSectionId: "t2-1", toTrackId: "t3", toSectionId: "t3-1",
+      fromExitSec: 336, toEntrySec: 0, duration: 5,
+    },
+    {
+      ...plan.transitions[0],
+      transitionId: "tr-3",
+      transitionCandidateId: createTransitionCandidateAuthority({
+        fromTrackId: "t3", fromSectionId: "t3-1", toTrackId: "t4", toSectionId: "t4-1",
+        fromExitSec: 97, toEntrySec: 114,
+      }),
+      fromTrackId: "t3", fromSectionId: "t3-1", toTrackId: "t4", toSectionId: "t4-1",
+      fromExitSec: 97, toEntrySec: 114, duration: 5,
+    },
+  ],
+});
+const squeezedErrors = validateArrangementContext(squeezedFinalePlan, {
+  trackIds: new Set(["t1", "t2", "t3", "t4"]),
+  sectionsById: new Map([
+    ["t1-1", { trackId: "t1", startSec: 0, endSec: 235 }],
+    ["t2-1", { trackId: "t2", startSec: 0, endSec: 351 }],
+    ["t3-1", { trackId: "t3", startSec: 0, endSec: 137 }],
+    ["t4-1", { trackId: "t4", startSec: 0, endSec: 128 }],
+  ]),
+  durationsByTrackId: new Map([["t1", 235], ["t2", 351], ["t3", 137], ["t4", 128]]),
+  targetDurationSec: 600,
+  transitionCandidatesById: new Map(
+    squeezedFinalePlan.transitions.map((t) => [t.transitionCandidateId!, t]),
+  ),
+}).join("; ");
+assert.match(squeezedErrors, /t4 is squeezed into only 14\.0s/i);
+assert.match(squeezedErrors, /t2 is planned for 336\.0s.*exceeds the 46% per-track limit/i);
+assert.match(squeezedErrors, /Song lengths are too lopsided/i);
 assert.match(
   validateProjectBriefContext(
     { ...brief, trackSummaries: [{ ...brief.trackSummaries[0], durationSec: 121 }, brief.trackSummaries[1]] },
@@ -556,5 +613,19 @@ assert.equal(
     "no choice means no opening rule",
   );
 }
+
+// Flexible duration tolerance: ±20% (min 10s, capped at ±180s / ±3 min)
+assert.equal(computeTargetDurationToleranceSec(60), 12);
+assert.equal(computeTargetDurationToleranceSec(300), 60);
+assert.equal(computeTargetDurationToleranceSec(600), 120);
+assert.equal(computeTargetDurationToleranceSec(900), 180);
+assert.equal(computeTargetDurationToleranceSec(1500), 180);
+// A 105s arrangement against a 125s target (-16%) is accepted inside ±20%
+assert.equal(
+  validateArrangementContext(plan, { ...durationContext, targetDurationSec: 125 })
+    .some((error) => /planned timeline.*target/i.test(error)),
+  false,
+  "an arrangement within ±20% of the target duration must be accepted",
+);
 
 console.log("specialistWorkflow tests passed");

@@ -21,7 +21,8 @@ const allowed = new Map<string, Set<string>>([
   ["musical_review", new Set(["generating_options", "correcting", "manual_review_required", "failed"])],
   ["generating_options", new Set(["validating_arrangement", "manual_review_required", "failed"])],
   ["correcting", new Set(["executing_transitions", "planning", "manual_review_required", "cancelled"])],
-  ["manual_review_required", new Set(["correcting", "finalizing", "cancelled"])],
+  ["manual_review_required", new Set(["correcting", "generating_options", "finalizing", "cancelled"])],
+  ["recoverable_error", new Set(["manual_review_required", "correcting", "generating_options", "finalizing", "cancelled"])],
   ["finalizing", new Set(["completed", "recoverable_error", "failed"])],
 ]);
 

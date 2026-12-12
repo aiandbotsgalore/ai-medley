@@ -10,7 +10,6 @@ import {
   ChevronUp,
   Music2,
   Sparkles,
-  Layers,
   Clock,
   Waves,
 } from "lucide-react";
@@ -46,6 +45,14 @@ export interface SessionWorkspaceViewProps {
   onUpdateConfig?: (partial: Partial<MedleyConfig>) => void;
 }
 
+const STYLE_LABELS: Record<MedleyStyle, string> = {
+  "smooth-transitions": "Smooth",
+  "dj-set": "DJ Set",
+  mashup: "Mashup",
+  acoustic: "Acoustic",
+  custom: "Custom",
+};
+
 export default function SessionWorkspaceView({
   workflowPresentation,
   library,
@@ -70,7 +77,6 @@ export default function SessionWorkspaceView({
   discardCheckpoint,
   discardAllCheckpoints,
   stageLabels,
-  maxCorrectionRetries,
   onUpdateConfig,
 }: SessionWorkspaceViewProps) {
   const [showInterrupted, setShowInterrupted] = useState(false);
@@ -81,108 +87,84 @@ export default function SessionWorkspaceView({
     id: MedleyStyle;
     label: string;
     desc: string;
-    icon: typeof Music2;
   }> = [
     {
       id: "smooth-transitions",
-      label: "Smooth Blends",
-      desc: "Key-matched harmonic crossfades",
-      icon: Waves,
+      label: "Smooth",
+      desc: "Gradual, key-matched crossfades",
     },
     {
       id: "dj-set",
-      label: "DJ Club Set",
-      desc: "High-energy beatmatched sync",
-      icon: Music2,
+      label: "DJ Set",
+      desc: "High-energy beatmatched transitions",
     },
     {
-      id: "mashup",
-      label: "Mashup Layer",
-      desc: "Multi-song simultaneous elements",
-      icon: Layers,
+      id: "acoustic",
+      label: "Acoustic",
+      desc: "Natural flow for acoustic, vocal, or live tracks",
     },
   ];
 
+  const modeSummary =
+    config.modelMode === "automatic"
+      ? config.automaticStrategy === "ai-best-mix"
+        ? "Best Subset"
+        : "All Selected Tracks"
+      : "Manual DJ";
+
+  const describeCheckpointStage = (cp: any) => {
+    if (!("workflowMode" in cp)) {
+      return cp.currentPhase || `Step ${cp.iterations ?? 1}`;
+    }
+    if (cp.stage === "manual_review" || cp.stage === "manual_review_required") {
+      return "Draft ready to review";
+    }
+    return stageLabels[cp.stage] || "Saved in progress";
+  };
+
   return (
     <div className="custom-scrollbar flex-1 overflow-y-auto p-4 md:p-8">
-      <div className="mx-auto w-full max-w-4xl space-y-6">
-        {/* Top Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--signal-creative)]">
-                Prepare your session
-              </span>
-              <span className="inline-block h-1 w-1 rounded-full bg-white/20" />
-              <span className="text-xs text-[var(--text-muted)]">
-                {selectedLibrary.length} tracks chosen
-              </span>
-            </div>
-            <h2 className="mt-1 text-2xl font-bold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
-              {workflowPresentation.title}
-            </h2>
-            <p className="mt-1 text-xs text-[var(--text-secondary)] sm:text-sm">
-              {workflowPresentation.message}
-            </p>
-          </div>
-
-          {/* Quick Settings Shortcut */}
-          <button
-            type="button"
-            onClick={() => setShowConfig(true)}
-            className="inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--signal-creative)]/40 hover:text-white transition"
-          >
-            <Sliders className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
-            <span>Full Mix Settings</span>
-          </button>
-        </header>
-
-        {/* PRIMARY CALL-TO-ACTION DECK (Always visible above the fold!) */}
-        <div className="relative overflow-hidden rounded-2xl border border-[var(--signal-creative)]/30 bg-gradient-to-r from-[var(--signal-creative)]/[0.08] via-white/[0.02] to-transparent p-5 sm:p-6 shadow-xl shadow-black/20">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="mx-auto w-full max-w-4xl space-y-5">
+        {/* Hero Header + Primary Call-To-Action */}
+        <section className="relative overflow-hidden rounded-2xl border border-[var(--signal-creative)]/25 bg-gradient-to-br from-[var(--signal-creative)]/[0.08] via-[var(--surface-panel)] to-[var(--surface-panel)] p-5 sm:p-7 shadow-xl shadow-black/20">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--signal-creative)]/30 bg-[var(--signal-creative)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--signal-creative)]">
-                  <Sparkles className="w-3 h-3" />
-                  {config.modelMode === "automatic"
-                    ? config.automaticStrategy === "ai-best-mix"
-                      ? "AI Best Mix Mode"
-                      : "Automatic All-Selected"
-                    : "Manual DJ Mode"}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold uppercase tracking-[0.16em] text-[var(--signal-creative)]">
+                  Prepare your session
                 </span>
-                <span className="text-xs text-[var(--text-muted)]">
-                  {config.targetDuration} min target · {config.crossfadeDuration}s blends
+                <span className="text-white/20">·</span>
+                <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                  <Sparkles className="w-3 h-3 text-[var(--signal-creative)]" />
+                  {modeSummary}
+                </span>
+                <span className="text-white/20">·</span>
+                <span className="text-[var(--text-muted)]">
+                  {selectedLibrary.length} track{selectedLibrary.length === 1 ? "" : "s"}
                 </span>
               </div>
-              <h3 className="mt-2 text-lg font-semibold text-white">
+
+              <h2 className="mt-2 text-2xl font-bold tracking-[-0.025em] text-[var(--text-primary)] sm:text-3xl">
+                {workflowPresentation.title}
+              </h2>
+              <p className="mt-1.5 max-w-xl text-xs leading-5 text-[var(--text-secondary)] sm:text-sm">
                 {canStart && engineStatus === "online"
-                  ? "Ready to produce your medley drafts"
+                  ? `Creates up to 3 distinct ${STYLE_LABELS[config.style].toLowerCase()} drafts (${config.targetDuration} min, ${config.crossfadeDuration}s blends) for you to compare and choose.`
                   : !hasProviderKey
-                    ? "Connect an API Key to start generating"
+                    ? "Connect an API key in Settings to arrange and review transitions."
                     : selectedLibrary.length < 2
-                      ? "Select at least 2 tracks from the library"
-                      : engineStatus === "offline"
-                        ? "Local audio engine is offline"
-                        : "Preparing engine & workspace..."}
-              </h3>
-              <p className="mt-1 text-xs text-[var(--text-secondary)] max-w-xl">
-                {canStart && engineStatus === "online"
-                  ? "Renders up to 3 distinct transitions and arrangements deterministically for you to compare and choose."
-                  : !hasProviderKey
-                    ? `An API key is required to review and arrange transitions. Click below to add your ${config.provider === "gemini" ? "Gemini" : "OpenRouter"} key.`
-                    : selectedLibrary.length < 2
-                      ? "Use the checkboxes on the left sidebar to pick which songs the producer should blend."
-                      : "Verifying local audio analysis workers and server availability."}
+                      ? "Check at least 2 tracks on the left to build a medley."
+                      : workflowPresentation.message}
               </p>
             </div>
 
-            <div className="shrink-0 flex items-center gap-2">
+            <div className="shrink-0 flex flex-col items-stretch sm:items-end gap-2">
               {canStart && engineStatus === "online" ? (
                 <button
                   type="button"
                   onClick={startMedley}
                   disabled={!canStart || isUploading}
-                  className="inline-flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[var(--signal-creative)] to-[#ffc278] px-7 py-3 text-sm font-bold text-[#140e08] shadow-[0_4px_24px_rgba(230,164,90,0.35)] transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[var(--signal-creative)] to-[#ffc278] px-7 py-3 text-sm font-bold text-[#140e08] shadow-[0_4px_24px_rgba(230,164,90,0.32)] transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   Create medley drafts
@@ -194,7 +176,7 @@ export default function SessionWorkspaceView({
                   className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[var(--signal-creative)]/50 bg-[var(--signal-creative)]/15 px-6 py-3 text-sm font-semibold text-[var(--signal-creative)] transition hover:bg-[var(--signal-creative)]/25 hover:border-[var(--signal-creative)]"
                 >
                   <KeyRound className="w-4 h-4" />
-                  Connect API Key in Settings
+                  Connect API key
                 </button>
               ) : (
                 <button
@@ -208,87 +190,154 @@ export default function SessionWorkspaceView({
               )}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* QUICK CREATIVE CONTROLS (Length, Style, Blends) */}
+        {/* Quick Mix Settings */}
         {library.length > 0 && onUpdateConfig && (
-          <div className="grid gap-4 rounded-2xl border border-white/8 bg-[var(--surface-panel)] p-5 sm:grid-cols-3">
-            {/* Target Duration Selector */}
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                <Clock className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
-                Target Length
-              </label>
-              <div className="flex items-center gap-1.5">
-                {durationOptions.map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    onClick={() => onUpdateConfig({ targetDuration: mins })}
-                    className={`flex-1 min-h-9 rounded-lg border text-xs font-semibold transition ${
-                      config.targetDuration === mins
-                        ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
-                        : "border-white/10 bg-black/20 text-[var(--text-muted)] hover:border-white/20 hover:text-white"
-                    }`}
-                  >
-                    {mins}m
-                  </button>
-                ))}
+          <section
+            aria-label="Quick mix settings"
+            className="rounded-2xl border border-white/8 bg-[var(--surface-panel)] p-4 sm:p-5"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Quick mix settings
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowConfig(true)}
+                className="compact-control inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--signal-creative)] hover:underline"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>More options</span>
+              </button>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              {/* Target Duration */}
+              <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  <Clock className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
+                  Target length
+                </span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {durationOptions.map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onUpdateConfig({ targetDuration: mins })}
+                      className={`compact-control h-9 rounded-lg border text-xs font-semibold transition ${
+                        config.targetDuration === mins
+                          ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
+                          : "border-white/10 bg-white/[0.02] text-[var(--text-muted)] hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Blend Duration */}
+              <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  <Waves className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
+                  Blend length
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {blendOptions.map((secs) => (
+                    <button
+                      key={secs}
+                      type="button"
+                      onClick={() => onUpdateConfig({ crossfadeDuration: secs })}
+                      className={`compact-control h-9 rounded-lg border text-xs font-semibold transition ${
+                        config.crossfadeDuration === secs
+                          ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
+                          : "border-white/10 bg-white/[0.02] text-[var(--text-muted)] hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      {secs}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Mix Style */}
+              <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                    <Music2 className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
+                    Mix style
+                  </span>
+                  {(config.style === "mashup" || config.style === "custom") && (
+                    <button
+                      type="button"
+                      onClick={() => setShowConfig(true)}
+                      className="compact-control text-[11px] font-semibold text-[var(--signal-creative)] hover:underline"
+                    >
+                      {STYLE_LABELS[config.style]} active
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {styleOptions.map((style) => (
+                    <button
+                      key={style.id}
+                      type="button"
+                      title={style.desc}
+                      onClick={() => onUpdateConfig({ style: style.id })}
+                      className={`compact-control h-9 rounded-lg border px-1.5 text-xs font-semibold truncate transition ${
+                        config.style === style.id
+                          ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
+                          : "border-white/10 bg-white/[0.02] text-[var(--text-muted)] hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      {style.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            {/* Transition Blend Duration */}
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                <Waves className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
-                Blend Duration
-              </label>
-              <div className="flex items-center gap-1.5">
-                {blendOptions.map((secs) => (
-                  <button
-                    key={secs}
-                    type="button"
-                    onClick={() => onUpdateConfig({ crossfadeDuration: secs })}
-                    className={`flex-1 min-h-9 rounded-lg border text-xs font-semibold transition ${
-                      config.crossfadeDuration === secs
-                        ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
-                        : "border-white/10 bg-black/20 text-[var(--text-muted)] hover:border-white/20 hover:text-white"
-                    }`}
-                  >
-                    {secs}s
-                  </button>
-                ))}
-              </div>
+            {/* Studio Magic Toggles */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateConfig({
+                    magicTransitions: config.magicTransitions === false,
+                  })
+                }
+                title="Automatically use Baton Pass (Demucs 4-stem relay), Pivot Note, Ghost Room, and Tape Brake transitions"
+                className={`compact-control inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  config.magicTransitions !== false
+                    ? "border-[var(--signal-creative)]/50 bg-[var(--signal-creative)]/12 text-[var(--signal-creative)]"
+                    : "border-white/10 bg-white/[0.02] text-[var(--text-muted)] hover:border-white/25 hover:text-white"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Magic Transitions: {config.magicTransitions !== false ? "On" : "Off"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateConfig({
+                    callbackFinale: config.callbackFinale === false,
+                  })
+                }
+                title="Weave an isolated vocal/lead callback from your opening track into the closing song's finale"
+                className={`compact-control inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  config.callbackFinale !== false
+                    ? "border-amber-400/50 bg-amber-400/12 text-amber-200"
+                    : "border-white/10 bg-white/[0.02] text-[var(--text-muted)] hover:border-white/25 hover:text-white"
+                }`}
+              >
+                Callback Finale: {config.callbackFinale !== false ? "On" : "Off"}
+              </button>
             </div>
-
-            {/* Mix Style Selector */}
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] mb-2">
-                <Music2 className="w-3.5 h-3.5 text-[var(--signal-creative)]" />
-                Medley Style
-              </label>
-              <div className="flex items-center gap-1.5">
-                {styleOptions.map((style) => (
-                  <button
-                    key={style.id}
-                    type="button"
-                    title={style.desc}
-                    onClick={() => onUpdateConfig({ style: style.id })}
-                    className={`flex-1 min-h-9 rounded-lg border px-1.5 text-[11px] font-semibold truncate transition ${
-                      config.style === style.id
-                        ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/15 text-[var(--signal-creative)]"
-                        : "border-white/10 bg-black/20 text-[var(--text-muted)] hover:border-white/20 hover:text-white"
-                    }`}
-                  >
-                    {style.label.split(" ")[0]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          </section>
         )}
 
-        {/* COMPACT UPLOAD BAR (or Full Dropzone if empty) */}
+        {/* Compact Upload Bar (or Full Dropzone if empty) */}
         <div>
           {library.length > 0 ? (
             <label
@@ -311,7 +360,7 @@ export default function SessionWorkspaceView({
                   </span>
                 </div>
               </div>
-              <span className="rounded-lg border border-white/10 px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] group-hover:text-white transition">
+              <span className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] group-hover:text-white transition">
                 Browse files
               </span>
               <input
@@ -401,7 +450,7 @@ export default function SessionWorkspaceView({
                 <div className="font-semibold">No final MP3 was created</div>
                 <div className="mt-1 text-xs leading-5 opacity-90">{errorMessage}</div>
                 <div className="mt-2 text-xs text-[var(--text-secondary)]">
-                  Your source tracks and any registered drafts remain preserved.
+                  Your source tracks and any saved drafts remain preserved.
                 </div>
               </div>
             </div>
@@ -435,68 +484,86 @@ export default function SessionWorkspaceView({
           </div>
         )}
 
-        {/* Checkpoint Resume Notice (Compact & Collapsible) */}
+        {/* Prior Unfinished Sessions */}
         {checkpoints.length > 0 && (
           <section
             aria-labelledby="interrupted-sessions-title"
             className="w-full rounded-xl border border-white/10 bg-white/[0.02] p-4 text-xs"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-[var(--signal-creative)] animate-pulse" />
-                <h3
-                  id="interrupted-sessions-title"
-                  className="font-semibold text-white"
-                >
-                  {checkpoints.length} Prior Unfinished Draft Session{checkpoints.length === 1 ? "" : "s"} Available
-                </h3>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--signal-creative)]" />
+                  <h3
+                    id="interrupted-sessions-title"
+                    className="font-semibold text-white"
+                  >
+                    {checkpoints.length === 1
+                      ? "1 unfinished medley draft session"
+                      : `${checkpoints.length} unfinished medley sessions`}
+                  </h3>
+                </div>
+                {checkpoints.length === 1 && (
+                  <p className="mt-1 pl-4 text-[11px] text-[var(--text-muted)]">
+                    {describeCheckpointStage(checkpoints[0])} ·{" "}
+                    {new Date(checkpoints[0].savedAt).toLocaleString()}
+                  </p>
+                )}
               </div>
+
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => resumeFromCheckpoint(checkpoints[0])}
-                  className="min-h-8 rounded-lg bg-[var(--signal-creative)]/20 border border-[var(--signal-creative)]/40 px-3 py-1 text-xs font-semibold text-[var(--signal-creative)] transition hover:bg-[var(--signal-creative)]/30"
+                  className="compact-control min-h-9 rounded-lg bg-[var(--signal-creative)]/20 border border-[var(--signal-creative)]/40 px-3 py-1.5 text-xs font-semibold text-[var(--signal-creative)] transition hover:bg-[var(--signal-creative)]/30"
                 >
-                  Resume Latest
+                  {checkpoints.length === 1 ? "Resume" : "Resume latest"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowInterrupted((prev) => !prev)}
-                  className="min-h-8 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-white transition flex items-center gap-1"
-                >
-                  <span>{showInterrupted ? "Hide" : "Details"}</span>
-                  {showInterrupted ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                </button>
-                {checkpoints.length > 1 && discardAllCheckpoints && (
+                {checkpoints.length === 1 ? (
                   <button
                     type="button"
-                    onClick={discardAllCheckpoints}
-                    className="min-h-8 rounded-lg border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
+                    onClick={() => discardCheckpoint(checkpoints[0].sessionId)}
+                    className="compact-control min-h-9 rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
                   >
-                    Discard All
+                    Discard
                   </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowInterrupted((prev) => !prev)}
+                      className="compact-control min-h-9 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:text-white transition flex items-center gap-1"
+                    >
+                      <span>{showInterrupted ? "Hide" : "Show all"}</span>
+                      {showInterrupted ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                    {discardAllCheckpoints && (
+                      <button
+                        type="button"
+                        onClick={discardAllCheckpoints}
+                        className="compact-control min-h-9 rounded-lg border border-red-500/30 px-2.5 py-1.5 text-xs font-semibold text-red-300 transition hover:bg-red-500/10"
+                      >
+                        Discard all
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
 
-            {showInterrupted && (
+            {checkpoints.length > 1 && showInterrupted && (
               <div className="mt-3 pt-3 border-t border-white/5 space-y-2">
-                {checkpoints.map((cp) => (
+                {checkpoints.map((cp, index) => (
                   <div
                     key={cp.sessionId}
                     className="flex flex-wrap items-center justify-between gap-3 py-2 border-b border-white/5 last:border-b-0"
                   >
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-white">
-                        {"workflowMode" in cp
-                          ? cp.activeModel || "Automatic Specialist Team"
-                          : cp.model}
+                        Saved draft session #{index + 1}
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        {"workflowMode" in cp
-                          ? `${stageLabels[cp.stage] || cp.stage} · correction ${cp.correctionCount}/${maxCorrectionRetries}`
-                          : `Iteration ${cp.iterations} · ${cp.currentPhase || "Unknown phase"}`}
-                        {" · "}
+                        {describeCheckpointStage(cp)} ·{" "}
                         {new Date(cp.savedAt).toLocaleString()}
                       </div>
                     </div>
@@ -504,14 +571,14 @@ export default function SessionWorkspaceView({
                       <button
                         type="button"
                         onClick={() => resumeFromCheckpoint(cp)}
-                        className="rounded-lg border border-[var(--signal-creative)]/40 px-2.5 py-1 text-xs font-semibold text-[var(--signal-creative)] hover:bg-[var(--signal-creative)]/10"
+                        className="compact-control rounded-lg border border-[var(--signal-creative)]/40 px-2.5 py-1 text-xs font-semibold text-[var(--signal-creative)] hover:bg-[var(--signal-creative)]/10"
                       >
                         Resume
                       </button>
                       <button
                         type="button"
                         onClick={() => discardCheckpoint(cp.sessionId)}
-                        className="rounded-lg border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/10"
+                        className="compact-control rounded-lg border border-red-500/30 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/10"
                       >
                         Discard
                       </button>

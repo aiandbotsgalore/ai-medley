@@ -19,6 +19,10 @@ import {
   fetchCheaperInferenceModels,
   runCheaperInferencePreflight,
 } from "../cheaperInference";
+import {
+  GeminiDecisionsError,
+  preflightGeminiDecisions,
+} from "../geminiDecisions";
 
 export function readServerUiConfig(uiConfigPath?: string): Record<string, unknown> | null {
   if (!uiConfigPath) return null;
@@ -194,6 +198,39 @@ export async function handleCheaperInferencePreflight(
     res.status(502).json({
       status: "unavailable",
       error: "CheaperInference could not complete the connection check.",
+    });
+  }
+}
+
+export async function handleGeminiDecisionsPreflight(
+  getGeminiKey: () => string,
+  req: Request,
+  res: Response,
+) {
+  const rawBodyKey =
+    typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+  const apiKey =
+    (rawBodyKey && rawBodyKey !== SERVER_MANAGED_API_KEY ? rawBodyKey : "") ||
+    getGeminiKey().trim();
+  if (!apiKey) {
+    return res.status(503).json({
+      status: "unconfigured",
+      error: "GEMINI_API_KEY is not configured on this server.",
+    });
+  }
+  try {
+    const result = await preflightGeminiDecisions({ apiKey });
+    res.json({ status: "available", ...result });
+  } catch (error) {
+    if (error instanceof GeminiDecisionsError) {
+      return res.status(error.status || 502).json({
+        status: "unavailable",
+        error: error.message,
+      });
+    }
+    res.status(502).json({
+      status: "unavailable",
+      error: "Gemini Decisions could not complete the connection check.",
     });
   }
 }

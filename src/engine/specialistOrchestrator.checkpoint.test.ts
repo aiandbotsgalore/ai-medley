@@ -5,6 +5,8 @@ import path from "node:path";
 import { DEFAULT_CONFIG } from "../components/ConfigPanel";
 import type { MedleyDesignPayload } from "./medleyIntelligence";
 import {
+  activeArrangementProviderName,
+  buildCustomOrderArrangementPlan,
   buildDeterministicArrangementFallback,
   buildDeterministicProjectBrief,
   buildValidatedArrangementOptions,
@@ -22,6 +24,7 @@ import { SERVER_MANAGED_API_KEY } from "../constants/provider";
 import {
   ArrangementPlanSchema,
   createTransitionCandidateAuthority,
+  validateArrangementContext,
   type ArrangementPlan,
   type ProjectBrief,
 } from "../types/specialistWorkflow";
@@ -1611,6 +1614,551 @@ assert.equal(
   ),
   true,
   "resume must claim a checkpoint with a sequence newer than the saved browser owner",
+);
+
+assert.equal(
+  activeArrangementProviderName({ ...DEFAULT_CONFIG, provider: "cheaper-inference" }),
+  "CheaperInference",
+);
+assert.equal(
+  activeArrangementProviderName({ ...DEFAULT_CONFIG, provider: "openrouter" }),
+  "OpenRouter",
+);
+
+// Custom drag-and-drop order must still succeed when an older cached design
+// snapshot omitted the requested directed pair (b -> a) from transitionMatrixSummary.
+const reverseOrderContext = {
+  trackIds: new Set(["a", "b"]),
+  sectionsById: new Map([
+    ["a-1", { trackId: "a", startSec: 0, endSec: 90 }],
+    ["b-1", { trackId: "b", startSec: 10, endSec: 60 }],
+  ]),
+  durationsByTrackId: new Map([
+    ["a", 120],
+    ["b", 140],
+  ]),
+  transitionCandidatesById: new Map([
+    [
+      createTransitionCandidateAuthority(design.transitionMatrixSummary[0]),
+      design.transitionMatrixSummary[0],
+    ],
+  ]),
+};
+const reverseOrderPlan = buildCustomOrderArrangementPlan({
+  design,
+  context: reverseOrderContext,
+  projectBrief,
+  orderedTrackIds: ["b", "a"],
+  nextArrangementVersion: 2,
+});
+assert.deepEqual(reverseOrderPlan.orderedTrackIds, ["b", "a"]);
+assert.equal(reverseOrderPlan.transitions.length, 1);
+assert.equal(reverseOrderPlan.transitions[0].fromTrackId, "b");
+assert.equal(reverseOrderPlan.transitions[0].toTrackId, "a");
+assert.ok(reverseOrderPlan.transitions[0].transitionCandidateId);
+assert.equal(
+  reverseOrderContext.transitionCandidatesById.has(
+    reverseOrderPlan.transitions[0].transitionCandidateId!,
+  ),
+  true,
+  "synthesized fallback transition must be registered into context.transitionCandidatesById",
+);
+assert.deepEqual(
+  validateArrangementContext(reverseOrderPlan, reverseOrderContext),
+  [],
+  "synthesized custom-order arrangement must pass full local authority validation",
+);
+
+// User Blend duration & Smooth style must be honored (no abrupt 0.6s cuts in smooth mode)
+const smoothEightSecDesign: MedleyDesignPayload = {
+  ...design,
+  userConstraints: {
+    style: "smooth-transitions",
+    crossfadeDurationSeconds: 8,
+  },
+  transitionMatrixSummary: [
+    {
+      ...design.transitionMatrixSummary[0],
+      transitionType: "hard_cut",
+    },
+  ],
+};
+const smoothHardCutOptions = buildValidatedArrangementOptions(
+  smoothEightSecDesign,
+  { ...projectBrief, targetDurationSec: 104 },
+  {
+    trackIds: new Set(["a", "b"]),
+    sectionsById: new Map([
+      ["a-1", { trackId: "a", startSec: 0, endSec: 90 }],
+      ["b-1", { trackId: "b", startSec: 10, endSec: 60 }],
+    ]),
+    durationsByTrackId: new Map([
+      ["a", 120],
+      ["b", 140],
+    ]),
+    targetDurationSec: 104,
+    transitionCandidatesById: new Map([
+      [
+        createTransitionCandidateAuthority(smoothEightSecDesign.transitionMatrixSummary[0]),
+        smoothEightSecDesign.transitionMatrixSummary[0],
+      ],
+    ]),
+  },
+);
+assert.equal(smoothHardCutOptions.length, 1);
+assert.equal(
+  smoothHardCutOptions[0].plan.transitions[0].style,
+  "energy_ramp",
+  "smooth mode must never emit a harsh 0.6s dramatic_cut",
+);
+assert.equal(
+  smoothHardCutOptions[0].plan.transitions[0].duration,
+  6,
+  "energy_ramp in smooth mode honors user crossfade up to 6s",
+);
+
+const smoothBlendEightSecDesign: MedleyDesignPayload = {
+  ...design,
+  userConstraints: {
+    style: "smooth-transitions",
+    crossfadeDurationSeconds: 8,
+  },
+};
+const smoothEightOptions = buildValidatedArrangementOptions(
+  smoothBlendEightSecDesign,
+  { ...projectBrief, targetDurationSec: 102 },
+  {
+    trackIds: new Set(["a", "b"]),
+    sectionsById: new Map([
+      ["a-1", { trackId: "a", startSec: 0, endSec: 90 }],
+      ["b-1", { trackId: "b", startSec: 10, endSec: 60 }],
+    ]),
+    durationsByTrackId: new Map([
+      ["a", 120],
+      ["b", 140],
+    ]),
+    targetDurationSec: 102,
+    transitionCandidatesById: new Map([
+      [
+        createTransitionCandidateAuthority(smoothBlendEightSecDesign.transitionMatrixSummary[0]),
+        smoothBlendEightSecDesign.transitionMatrixSummary[0],
+      ],
+    ]),
+  },
+);
+assert.equal(smoothEightOptions.length, 1);
+assert.equal(
+  smoothEightOptions[0].plan.transitions[0].duration,
+  8,
+  "smooth_blend must honor explicit user crossfadeDurationSeconds (8s)",
+);
+
+// Regression: 3-draft automatic run where Draft 1 fails with a loudness jump
+// (Draft 2 runs targeted level_match_seam) and Draft 2 also fails approval MUST
+// reserve Draft 3 for a materially distinct alternative journey that avoids the
+// flagged weak transition candidate, rather than burning Draft 3 on a second
+// near-identical micro-tweak.
+const multiDraftSessionId = "three-draft-distinct-reservation";
+const multiBaseScores = {
+  smoothBlend: 0.78,
+  hardCut: 0.2,
+  energyLift: 0.4,
+  energyDrop: 0.3,
+  resetMoment: 0.2,
+  buildTransition: 0.4,
+  finaleLaunch: 0.2,
+  surpriseContrast: 0.2,
+  riskLevel: 0.15,
+  energyContinuity: 0.8,
+  energyContrast: 0.2,
+  tempoCompatibility: 0.88,
+  brightnessCompatibility: 0.8,
+  sonicDensityCompatibility: 0.8,
+  sectionBoundaryQuality: 0.82,
+  exitStrength: 0.82,
+  entryStrength: 0.82,
+};
+const weakAB = {
+  fromTrackId: "a",
+  toTrackId: "b",
+  fromSectionId: "a-outro",
+  toSectionId: "b-intro",
+  fromExitSec: 110,
+  toEntrySec: 0,
+  transitionType: "smooth_blend" as const,
+  score: 0.84,
+  confidence: 0.9,
+  scores: multiBaseScores,
+  reason: "Weak cold start",
+  warnings: [],
+};
+const bcCand = {
+  fromTrackId: "b",
+  toTrackId: "c",
+  fromSectionId: "b-mid",
+  toSectionId: "c-mid",
+  fromExitSec: 95,
+  toEntrySec: 15,
+  transitionType: "smooth_blend" as const,
+  score: 0.85,
+  confidence: 0.9,
+  scores: multiBaseScores,
+  reason: "B to C",
+  warnings: [],
+};
+const acCand = {
+  fromTrackId: "a",
+  toTrackId: "c",
+  fromSectionId: "a-mid",
+  toSectionId: "c-mid",
+  fromExitSec: 105,
+  toEntrySec: 15,
+  transitionType: "smooth_blend" as const,
+  score: 0.86,
+  confidence: 0.9,
+  scores: { ...multiBaseScores, smoothBlend: 0.9 },
+  reason: "Distinct A to C",
+  warnings: [],
+};
+const cbCand = {
+  fromTrackId: "c",
+  toTrackId: "b",
+  fromSectionId: "c-outro",
+  toSectionId: "b-mid",
+  fromExitSec: 112,
+  toEntrySec: 20,
+  transitionType: "energy_lift" as const,
+  score: 0.86,
+  confidence: 0.9,
+  scores: { ...multiBaseScores, smoothBlend: 0.89 },
+  reason: "Distinct C to B",
+  warnings: [],
+};
+const weakABId = createTransitionCandidateAuthority(weakAB);
+const bcId = createTransitionCandidateAuthority(bcCand);
+const acId = createTransitionCandidateAuthority(acCand);
+const cbId = createTransitionCandidateAuthority(cbCand);
+
+const multiDraftDesign: MedleyDesignPayload = {
+  schemaVersion: "medley_design_v1",
+  source: "local_medley_intelligence",
+  userConstraints: {
+    targetDurationMinutes: 4,
+    style: "smooth-transitions",
+  },
+  tracks: [
+    { trackId: "a", filename: "a.mp3", durationSec: 140, tempoEstimate: 120, tempoConfidence: 0.9, keyEstimate: null, keyConfidence: 0, averageEnergy: 0.5, peakEnergy: 0.8, brightnessProxy: 0.5, sonicDensityProxy: 0.5, dynamicRangeProxy: 0.5, confidence: 0.9, warnings: [] },
+    { trackId: "b", filename: "b.mp3", durationSec: 140, tempoEstimate: 122, tempoConfidence: 0.9, keyEstimate: null, keyConfidence: 0, averageEnergy: 0.5, peakEnergy: 0.8, brightnessProxy: 0.5, sonicDensityProxy: 0.5, dynamicRangeProxy: 0.5, confidence: 0.9, warnings: [] },
+    { trackId: "c", filename: "c.mp3", durationSec: 140, tempoEstimate: 121, tempoConfidence: 0.9, keyEstimate: null, keyConfidence: 0, averageEnergy: 0.5, peakEnergy: 0.8, brightnessProxy: 0.5, sonicDensityProxy: 0.5, dynamicRangeProxy: 0.5, confidence: 0.9, warnings: [] },
+  ],
+  sections: [
+    { sectionId: "a-mid", trackId: "a", startSec: 20, endSec: 120, durationSec: 100, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+    { sectionId: "a-outro", trackId: "a", startSec: 90, endSec: 130, durationSec: 40, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+    { sectionId: "b-intro", trackId: "b", startSec: 0, endSec: 30, durationSec: 30, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+    { sectionId: "b-mid", trackId: "b", startSec: 20, endSec: 110, durationSec: 90, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+    { sectionId: "c-mid", trackId: "c", startSec: 10, endSec: 80, durationSec: 70, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+    { sectionId: "c-outro", trackId: "c", startSec: 70, endSec: 120, durationSec: 50, labels: ["transition_safe_zone"], confidence: 0.9, factsUsed: [], warnings: [] },
+  ],
+  localFacts: [],
+  heuristicGuesses: [],
+  sectionScores: [],
+  transitionMatrixSummary: [weakAB, bcCand, acCand, cbCand],
+  recommendedStrategies: [
+    {
+      strategyId: "smoothest_order",
+      title: "A -> B -> C",
+      score: 0.84,
+      confidence: 0.9,
+      estimatedDurationSec: 240,
+      orderedTracks: [
+        { trackId: "a", selectedSectionIds: ["a-outro"], entrySec: 0, exitSec: 110, role: "opener" },
+        { trackId: "b", selectedSectionIds: ["b-intro", "b-mid"], entrySec: 0, exitSec: 95, role: "middle" },
+        { trackId: "c", selectedSectionIds: ["c-mid"], entrySec: 15, exitSec: 140, role: "closer" },
+      ],
+      transitions: [weakAB, bcCand],
+      tradeoffs: [],
+      warnings: [],
+    },
+    {
+      strategyId: "best_emotional_arc_proxy",
+      title: "A -> C -> B",
+      score: 0.86,
+      confidence: 0.9,
+      estimatedDurationSec: 240,
+      orderedTracks: [
+        { trackId: "a", selectedSectionIds: ["a-mid"], entrySec: 0, exitSec: 105, role: "opener" },
+        { trackId: "c", selectedSectionIds: ["c-mid", "c-outro"], entrySec: 15, exitSec: 112, role: "middle" },
+        { trackId: "b", selectedSectionIds: ["b-mid"], entrySec: 20, exitSec: 140, role: "closer" },
+      ],
+      transitions: [acCand, cbCand],
+      tradeoffs: [],
+      warnings: [],
+    },
+  ],
+  recommendedGlobalIntros: [],
+  recommendedGlobalFinales: [],
+  warnings: [],
+  aiRules: {
+    mustUseProvidedTimestamps: true,
+    mustDistinguishFactsFromGuesses: true,
+    mustNotInventLyrics: true,
+    mustNotInventKey: true,
+    mustNotInventSongMeaning: true,
+  },
+};
+
+const draft1Plan: ArrangementPlan = ArrangementPlanSchema.parse({
+  schemaVersion: 1,
+  arrangementVersion: 1,
+  projectId: multiDraftSessionId,
+  strategy: "Initial ABC journey",
+  orderedTrackIds: ["a", "b", "c"],
+  transitions: [
+    {
+      transitionId: "validated-transition-1",
+      transitionCandidateId: weakABId,
+      fromTrackId: "a",
+      fromSectionId: "a-outro",
+      toTrackId: "b",
+      toSectionId: "b-intro",
+      fromExitSec: 110,
+      toEntrySec: 0,
+      duration: 6,
+      style: "harmonic_blend",
+      beatAlign: true,
+      executionPermissions: { styleMutable: true, durationMutable: true, minDuration: 4, maxDuration: 8 },
+      notes: "Initial weak seam",
+    },
+    {
+      transitionId: "validated-transition-2",
+      transitionCandidateId: bcId,
+      fromTrackId: "b",
+      fromSectionId: "b-mid",
+      toTrackId: "c",
+      toSectionId: "c-mid",
+      fromExitSec: 95,
+      toEntrySec: 15,
+      duration: 6,
+      style: "smooth_blend",
+      beatAlign: true,
+      executionPermissions: { styleMutable: true, durationMutable: true, minDuration: 4, maxDuration: 8 },
+      notes: "Second seam",
+    },
+  ],
+  confidence: 0.85,
+  warnings: [],
+});
+
+const draft3DistinctPlan: ArrangementPlan = ArrangementPlanSchema.parse({
+  schemaVersion: 1,
+  arrangementVersion: 3,
+  projectId: multiDraftSessionId,
+  strategy: "Distinct ACB journey",
+  orderedTrackIds: ["a", "c", "b"],
+  transitions: [
+    {
+      transitionId: "validated-transition-1",
+      transitionCandidateId: acId,
+      fromTrackId: "a",
+      fromSectionId: "a-mid",
+      toTrackId: "c",
+      toSectionId: "c-mid",
+      fromExitSec: 105,
+      toEntrySec: 15,
+      duration: 6,
+      style: "smooth_blend",
+      beatAlign: true,
+      executionPermissions: { styleMutable: true, durationMutable: true, minDuration: 4, maxDuration: 8 },
+      notes: "Distinct A->C",
+    },
+    {
+      transitionId: "validated-transition-2",
+      transitionCandidateId: cbId,
+      fromTrackId: "c",
+      fromSectionId: "c-outro",
+      toTrackId: "b",
+      toSectionId: "b-mid",
+      fromExitSec: 112,
+      toEntrySec: 20,
+      duration: 6,
+      style: "energy_ramp",
+      beatAlign: true,
+      executionPermissions: { styleMutable: true, durationMutable: true, minDuration: 4, maxDuration: 8 },
+      notes: "Distinct C->B",
+    },
+  ],
+  confidence: 0.88,
+  warnings: [],
+});
+
+const savedMultiDraftPlans: ArrangementPlan[] = [];
+let multiDraftComparisonPrepCalls = 0;
+let multiDraftOpenRouterCalls = 0;
+let multiDraftRenderCalls = 0;
+let multiDraftAudioReviewCalls = 0;
+
+globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+  const target = String(url);
+  if (target === "/api/session/project-brief") {
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/provider/openrouter") {
+    multiDraftOpenRouterCalls++;
+    if (multiDraftOpenRouterCalls === 1) {
+      return openRouterToolCall("multi-draft-initial", "set_design_plan", draft1Plan);
+    }
+    return openRouterToolCall("multi-draft-comparison", "set_design_plan", draft3DistinctPlan);
+  }
+  if (target === "/api/session/design-plan") {
+    const body = JSON.parse(String(init?.body ?? ""));
+    const parsed = ArrangementPlanSchema.parse(body.plan);
+    savedMultiDraftPlans.push(parsed);
+    return new Response(JSON.stringify({ success: true, plan: parsed }), { status: 200 });
+  }
+  if (target === "/api/session/prepare-comparison-option") {
+    multiDraftComparisonPrepCalls++;
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/apply-transition") {
+    const body = JSON.parse(String(init?.body ?? ""));
+    const activePlan = savedMultiDraftPlans.at(-1)!;
+    const tr = activePlan.transitions.find((t) => t.transitionId === body.transitionId) ?? activePlan.transitions[0];
+    return new Response(JSON.stringify({
+      success: true,
+      outputPath: `workdir/${multiDraftSessionId}/t-${body.executionVersion}-${body.transitionId}.mp3`,
+      actualFromExitSec: tr.fromExitSec,
+      actualToEntrySec: tr.toEntrySec,
+      durationUsed: tr.duration,
+    }), { status: 200 });
+  }
+  if (target === "/api/session/execution-report") {
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  }
+  if (target === "/api/render-review-candidate") {
+    multiDraftRenderCalls++;
+    const body = JSON.parse(String(init?.body ?? ""));
+    const activePlan = savedMultiDraftPlans.at(-1)!;
+    const candidate = {
+      candidateId: `candidate-00${multiDraftRenderCalls}`,
+      candidateVersion: multiDraftRenderCalls,
+      parentCandidateId: multiDraftRenderCalls > 1 ? `candidate-00${multiDraftRenderCalls - 1}` : null,
+      arrangementVersion: activePlan.arrangementVersion,
+      executionVersion: body.executionVersion,
+      resolvedTransitions: activePlan.transitions.map((transition) => ({
+        ...transition,
+        actualFromExitSec: transition.fromExitSec,
+        actualToEntrySec: transition.toEntrySec,
+        durationUsed: transition.duration,
+        outputPath: `workdir/${multiDraftSessionId}/t-${body.executionVersion}-${transition.transitionId}.mp3`,
+        executionVersion: body.executionVersion,
+      })),
+      outputPath: `workdir/${multiDraftSessionId}/candidate-00${multiDraftRenderCalls}.mp3`,
+      debugPaths: [],
+      previewPaths: activePlan.transitions.map(
+        (t) => `workdir/${multiDraftSessionId}/t-${body.executionVersion}-${t.transitionId}.mp3`,
+      ),
+      sizeBytes: 20_000 + multiDraftRenderCalls,
+      sha256: String(multiDraftRenderCalls).repeat(64),
+      durationSec: 215,
+      technicallyValid: true,
+      metrics: { emotionalArc: 62, transitionSmoothness: 55, performerIdentity: 64, overallScore: 58 },
+      reviewStatus: "pending" as const,
+      warnings: [],
+      createdAt: new Date(0).toISOString(),
+    };
+    return new Response(JSON.stringify({
+      success: true,
+      candidate,
+      quality: { note: "Mock render ok" },
+      resolvedTransitions: candidate.resolvedTransitions,
+    }), { status: 200 });
+  }
+  if (target === "/api/session/audio-review") {
+    multiDraftAudioReviewCalls++;
+    const body = JSON.parse(String(init?.body ?? ""));
+    const isDraft3 = body.candidateId === "candidate-003";
+    return new Response(JSON.stringify({
+      success: true,
+      model: "gemini-decision-1",
+      review: {
+        schemaVersion: 1,
+        reviewSource: "gemini_decisions_audio",
+        reviewModel: "gemini-decision-1",
+        candidateId: body.candidateId,
+        candidateVersion: multiDraftAudioReviewCalls,
+        arrangementVersion: multiDraftAudioReviewCalls,
+        approved: isDraft3,
+        emotionalArc: isDraft3 ? 82 : 58,
+        transitionSmoothness: isDraft3 ? 84 : 46,
+        performerIdentity: isDraft3 ? 80 : 60,
+        overallScore: isDraft3 ? 82 : 55,
+        blockingIssues: isDraft3 ? [] : ["Transition 1: detected sudden loudness jump (80%)."],
+        corrections: isDraft3
+          ? []
+          : [{
+              transitionId: "validated-transition-1",
+              issue: "Transition 1: detected sudden loudness jump (80%).",
+              requestedChange: "Apply bounded preset level_match_seam.",
+              correctionPreset: "level_match_seam",
+            }],
+        warnings: [],
+        reviewedAt: new Date(0).toISOString(),
+      },
+    }), { status: 200 });
+  }
+  if (target === "/api/session/quality-review" || target === "/api/session/manual-review-required") {
+    return new Response(JSON.stringify({ success: true, alreadyRequired: false }), { status: 200 });
+  }
+  throw new Error(`Unexpected multi-draft fetch: ${target}`);
+}) as typeof fetch;
+
+const multiDraftLogs: string[] = [];
+const multiDraftResult = await runAutomaticSpecialistWorkflow({
+  sessionId: multiDraftSessionId,
+  config: {
+    ...DEFAULT_CONFIG,
+    provider: "openrouter",
+    openrouterApiKey: SERVER_MANAGED_API_KEY,
+    automaticOpenRouterFallbackModel: "test/openrouter-fallback",
+  },
+  library: [
+    { id: "a", originalName: "a.mp3", filename: "a.mp3", path: "library/audio/a.mp3", size: 1, mimeType: "audio/mpeg" },
+    { id: "b", originalName: "b.mp3", filename: "b.mp3", path: "library/audio/b.mp3", size: 1, mimeType: "audio/mpeg" },
+    { id: "c", originalName: "c.mp3", filename: "c.mp3", path: "library/audio/c.mp3", size: 1, mimeType: "audio/mpeg" },
+  ],
+  design: multiDraftDesign,
+  signal: new AbortController().signal,
+  requestSequence: 1,
+  onLog: (msg) => multiDraftLogs.push(msg),
+  onStage: () => {},
+  onCheckpoint: async () => {},
+  onMetrics: () => {},
+});
+
+assert.equal(multiDraftResult.manualReviewRequired, true);
+assert.equal(multiDraftRenderCalls, 3, `Must render exactly 3 drafts. Logs:\n${multiDraftLogs.join("\n")}`);
+assert.equal(
+  multiDraftComparisonPrepCalls,
+  1,
+  `Draft 3 must be reserved for a materially distinct comparison option after Draft 2 ran a targeted correction. Logs:\n${multiDraftLogs.join("\n")}`,
+);
+assert.equal(savedMultiDraftPlans.length, 3);
+assert.deepEqual(savedMultiDraftPlans[0].orderedTrackIds, ["a", "b", "c"]);
+assert.deepEqual(savedMultiDraftPlans[1].orderedTrackIds, ["a", "b", "c"]);
+assert.match(
+  savedMultiDraftPlans[1].transitions[0].notes,
+  /\[preset:level_match_seam\]/,
+  "Draft 2 must apply level_match_seam to the flagged T1 loudness jump",
+);
+assert.deepEqual(
+  savedMultiDraftPlans[2].orderedTrackIds,
+  ["a", "c", "b"],
+  "Draft 3 must use a materially distinct journey avoiding the flagged weak A->B seam",
+);
+assert.equal(
+  savedMultiDraftPlans[2].transitions.some((t) => t.transitionCandidateId === weakABId),
+  false,
+  "Draft 3 must avoid reusing the weak transition candidate flagged on Draft 1",
 );
 
 globalThis.fetch = originalFetch;

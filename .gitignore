@@ -24,3 +24,5 @@ mcps/
 library/*.bak
 provider-payload-audit*.json
 _backup*/
+__pycache__/
+*.pyc

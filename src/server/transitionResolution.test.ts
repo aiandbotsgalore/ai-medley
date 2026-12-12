@@ -271,4 +271,62 @@ const outOfSection = resolveAutomaticRenderTransitions({
 });
 assert.match(outOfSection.errors.join("; "), /outside the selected section/);
 
+// Server-recorded postTrimFromExitSec / postTrimToEntrySec passes within [0, sourceDurationSec]
+// and non-overlapping neighbor bounds, even when dead-air trim moved outside section bounds.
+const postTrimValid = resolveAutomaticRenderTransitions({
+  plan,
+  executionVersion: 2,
+  executionRecords: {
+    t1: {
+      request: {
+        transitionId: "t1",
+        fromTrackId: "a",
+        fromSectionId: "a-1",
+        toTrackId: "b",
+        toSectionId: "b-1",
+        style: "smooth_blend",
+        duration: 5,
+        beatAlign: true,
+      },
+      success: true,
+      actualFromExitSec: 95.1,
+      actualToEntrySec: 65.2,
+      postTrimFromExitSec: 95,
+      postTrimToEntrySec: 65,
+      previewPath: "workdir/session-1/transition.mp3",
+      error: null,
+    },
+  },
+  context,
+});
+assert.deepEqual(postTrimValid.errors, []);
+
+// Post-trim exceeding source duration must still fail
+const postTrimPastEnd = resolveAutomaticRenderTransitions({
+  plan,
+  executionVersion: 2,
+  executionRecords: {
+    t1: {
+      request: {
+        transitionId: "t1",
+        fromTrackId: "a",
+        fromSectionId: "a-1",
+        toTrackId: "b",
+        toSectionId: "b-1",
+        style: "smooth_blend",
+        duration: 5,
+        beatAlign: true,
+      },
+      success: true,
+      actualFromExitSec: 125,
+      actualToEntrySec: 12,
+      postTrimFromExitSec: 125,
+      previewPath: "workdir/session-1/transition.mp3",
+      error: null,
+    },
+  },
+  context,
+});
+assert.match(postTrimPastEnd.errors.join("; "), /exceeds source duration/i);
+
 console.log("transitionResolution tests passed");

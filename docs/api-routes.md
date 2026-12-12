@@ -59,14 +59,20 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `POST /api/medley-intelligence/design`
 - `POST /api/medley-quality`
 - `POST /api/preferences/reset`
+- `POST /api/promote-internal-probe`
+  - Atomically promotes a technically valid verified internal scratch medley MP3 into a registered candidate via `probe-journal.json`, preserving idempotency and cleaning up discarded scratch probes.
 - `POST /api/provider/cheaper-inference`
 - `POST /api/provider/cheaper-inference/preflight`
 - `POST /api/provider/gemini`
+- `POST /api/provider/gemini-decisions/preflight`
 - `POST /api/provider/openrouter`
 - `POST /api/provider/openrouter/preflight`
+- `POST /api/render-internal-probe`
+  - Renders a single-pass scratch medley MP3 (`internal-probe-vNNN.mp3`), checks decoded-MP3 true peak (`<= -1.0 dBTP`) and bounded duration integrity, and extracts post-render seam slices for verification without consuming a user draft slot.
 - `POST /api/render-review-candidate`
 - `POST /api/section-pair-evaluate`
 - `POST /api/session/:id/cancel`
+- `POST /api/session/audio-producer-plan`
 - `POST /api/session/audio-review`
 - `POST /api/session/design-plan`
 - `POST /api/session/execution-report`
@@ -74,6 +80,8 @@ specialist or a production/tool-execution provider. `/api/exec`,
 - `POST /api/session/human-review`
 - `POST /api/session/manual-review-required`
 - `POST /api/session/prepare-comparison-option`
+- `POST /api/session/preview-seam-review`
+  - Scores live pre-render transition preview clips from `session.executionResults` via Gemini Decisions (chunked across all seams) with local PCM-only fallback, without requiring a registered candidate.
 - `POST /api/session/metrics`
 - `POST /api/session/project-brief`
 - `POST /api/session/quality-review`

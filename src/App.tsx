@@ -54,6 +54,7 @@ import type { MedleyDesignPayload } from "./engine/medleyIntelligence";
 import {
   runAutomaticSpecialistWorkflow,
   selectAiBestMixPool,
+  type AutomaticReviewFollowUpAction,
   type AutomaticWorkflowCheckpoint,
 } from "./engine/specialistOrchestrator";
 import {
@@ -62,6 +63,7 @@ import {
   type SpecialistRole,
   type SpecialistStage,
 } from "./types/specialistWorkflow";
+import type { CorrectionPreset } from "./shared/qualityThresholds";
 import {
   MEDLEY_PREFERENCE_MODEL_VERSION,
   type MedleyPreferenceTag,
@@ -724,6 +726,8 @@ export default function App() {
           style: config.style,
           targetDurationMinutes: config.targetDuration,
           crossfadeDurationSeconds: config.crossfadeDuration,
+          magicTransitions: config.magicTransitions !== false,
+          callbackFinale: config.callbackFinale !== false,
           customInstructions: config.customInstructions || undefined,
           openingTrackId:
             config.openingTrackId && lib.some((track) => track.id === config.openingTrackId)
@@ -1921,6 +1925,7 @@ export default function App() {
     context_brief: "CONTEXT BRIEF",
     arrangement: "ARRANGEMENT",
     production: "PRODUCTION",
+    seam_repair: "POLISHING TRANSITIONS",
     review_candidate: "REVIEW CANDIDATE",
     quality_review: "QUALITY REVIEW",
     candidate_options: "BUILDING OPTIONS",
@@ -1935,6 +1940,7 @@ export default function App() {
     signal: AbortSignal,
     design: MedleyDesignPayload,
     resume?: AutomaticWorkflowCheckpoint | null,
+    requestedAction?: AutomaticReviewFollowUpAction,
   ) => {
     const sid =
       resume?.sessionId ?? Math.random().toString(36).substring(2, 10);
@@ -2066,6 +2072,8 @@ export default function App() {
                 automaticStrategy: config.automaticStrategy,
                 targetDurationMinutes: config.targetDuration,
                 crossfadeDurationSeconds: config.crossfadeDuration,
+                magicTransitions: config.magicTransitions !== false,
+                callbackFinale: config.callbackFinale !== false,
                 customInstructions: config.customInstructions || undefined,
                 openingTrackId:
                   config.openingTrackId &&
@@ -2095,6 +2103,8 @@ export default function App() {
         signal,
         requestSequence,
         resume,
+        requestedAction,
+        seamSelfRepair: true,
         onLog: (message) => {
           if (isActiveRequest()) addLog(message);
         },
@@ -2280,6 +2290,362 @@ export default function App() {
       setCandidateReviewError(
         error.message || "Could not save your taste feedback",
       );
+    } finally {
+      setCandidateReviewBusy(false);
+    }
+  };
+
+  const runCandidateFollowUpAction = async (
+    targetSessionId: string,
+    action: AutomaticReviewFollowUpAction,
+  ) => {
+    setCandidateReviewBusy(true);
+    setCandidateReviewError(null);
+    try {
+      let matchingRaw: any = null;
+      const directCpResponse = await fetch(
+        `/api/checkpoint/${encodeURIComponent(targetSessionId)}`,
+      );
+      if (directCpResponse.ok) {
+        matchingRaw = await directCpResponse.json().catch(() => null);
+      }
+      if (!matchingRaw || matchingRaw?.schemaVersion !== 3) {
+        const cpResponse = await fetch("/api/checkpoints");
+        const cpPayload = await cpResponse.json().catch(() => null);
+        const list = Array.isArray(cpPayload)
+          ? cpPayload
+          : Array.isArray(cpPayload?.checkpoints)
+            ? cpPayload.checkpoints
+            : [];
+        matchingRaw = list.find(
+          (item: any) =>
+            item?.sessionId === targetSessionId && item?.schemaVersion === 3,
+        );
+      }
+      const parsed = AutomaticWorkflowCheckpointSchema.safeParse(matchingRaw);
+      if (!parsed.success) {
+        throw new Error(
+          "Could not load the saved checkpoint for this session to build another draft (it may have been cleared). Start a new session or use Reorder songs.",
+        );
+      }
+      const checkpoint = parsed.data;
+      const checkpointTrackIds =
+        checkpoint.selectedTrackIds ??
+        checkpoint.projectBrief?.recommendedOrderIds ??
+        checkpoint.arrangementPlan?.orderedTrackIds ??
+        [];
+      const checkpointLibrary = library.filter((entry) =>
+        checkpointTrackIds.includes(entry.id),
+      );
+      if (checkpointLibrary.length < 2) {
+        throw new Error(
+          "The original source tracks for this session are no longer all present in the library.",
+        );
+      }
+      cancelRunGeneration(runGenerationRef, abortRef.current);
+      activeRequestSequenceRef.current++;
+      const generation = beginRunGeneration(runGenerationRef);
+      const controller = generation.controller;
+      const isActiveRun = () =>
+        abortRef.current === controller &&
+        isRunGenerationActive(runGenerationRef, generation);
+      abortRef.current = controller;
+      setStatus("running");
+      setRunStartedAt(Date.now());
+      setCurrentPhase(
+        action.kind === "fix_transitions"
+          ? "APPLYING BATCH TWEAKS"
+          : action.kind === "fix_transition"
+            ? "FIXING TRANSITION"
+            : action.kind === "apply_producer_plan"
+              ? "RENDERING AI PRODUCER DRAFT"
+              : "BUILDING ALTERNATE DRAFT",
+      );
+      const design = await buildMedleyDesign(
+        checkpointLibrary,
+        controller.signal,
+      );
+      if (!isActiveRun()) {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      await runAutomaticWorkflow(
+        checkpointLibrary,
+        controller.signal,
+        design,
+        checkpoint,
+        action,
+      );
+    } catch (error: any) {
+      if (error?.name === "AbortError") {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      setCandidateReviewError(
+        error?.message || "Could not generate an additional draft.",
+      );
+      setStatus("manual_review_required");
+    } finally {
+      setCandidateReviewBusy(false);
+    }
+  };
+
+  const handleReorderSongsFromReview = async (
+    targetSessionId: string,
+    orderedTrackIds: string[],
+    isFinalizedSession: boolean,
+    canAddDraftInSession: boolean,
+  ) => {
+    if (orderedTrackIds.length < 2) return;
+    if (!isFinalizedSession && canAddDraftInSession) {
+      await runCandidateFollowUpAction(targetSessionId, {
+        kind: "reorder_tracks",
+        orderedTrackIds,
+      });
+      return;
+    }
+    // Session is already finalized or at its 3-draft limit: preserve the completed
+    // session & Final MP3 untouched, and start a fresh mix locked to the new song order.
+    setCandidateReviewBusy(true);
+    setCandidateReviewError(null);
+    try {
+      const orderedLibrary = orderedTrackIds
+        .map((id) => library.find((entry) => entry.id === id))
+        .filter((entry): entry is LibraryFile => Boolean(entry));
+      if (orderedLibrary.length < 2) {
+        throw new Error(
+          "The songs from this medley are no longer all present in your library.",
+        );
+      }
+      cancelRunGeneration(runGenerationRef, abortRef.current);
+      activeRequestSequenceRef.current++;
+      const generation = beginRunGeneration(runGenerationRef);
+      const controller = generation.controller;
+      const isActiveRun = () =>
+        abortRef.current === controller &&
+        isRunGenerationActive(runGenerationRef, generation);
+      abortRef.current = controller;
+      setStatus("running");
+      setRunStartedAt(Date.now());
+      setCurrentPhase("RENDERING CUSTOM SONG ORDER");
+      const design = await buildMedleyDesign(orderedLibrary, controller.signal);
+      if (!isActiveRun()) {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      await runAutomaticWorkflow(
+        orderedLibrary,
+        controller.signal,
+        design,
+        null,
+        { kind: "reorder_tracks", orderedTrackIds },
+      );
+    } catch (error: any) {
+      if (error?.name === "AbortError") {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      setCandidateReviewError(
+        error?.message || "Could not start a new medley with that song order.",
+      );
+      setStatus(isFinalizedSession ? "completed" : "manual_review_required");
+    } finally {
+      setCandidateReviewBusy(false);
+    }
+  };
+
+  const handleApplyProducerPlanFromReview = async (
+    targetSessionId: string,
+    proposedPlan: any,
+    diagnosis: string,
+    isFinalizedSession: boolean,
+    canAddDraftInSession: boolean,
+  ) => {
+    if (!proposedPlan || !Array.isArray(proposedPlan.orderedTrackIds)) return;
+    if (!isFinalizedSession && canAddDraftInSession) {
+      await runCandidateFollowUpAction(targetSessionId, {
+        kind: "apply_producer_plan",
+        plan: proposedPlan,
+        diagnosis,
+      });
+      return;
+    }
+    // Session is already finalized or at its 3-draft limit: preserve every
+    // existing draft and final MP3 untouched, and branch into a fresh session.
+    setCandidateReviewBusy(true);
+    setCandidateReviewError(null);
+    try {
+      const orderedLibrary = proposedPlan.orderedTrackIds
+        .map((id: string) => library.find((entry) => entry.id === id))
+        .filter((entry: LibraryFile | undefined): entry is LibraryFile =>
+          Boolean(entry),
+        );
+      if (orderedLibrary.length < 2) {
+        throw new Error(
+          "The songs from this medley are no longer all present in your library.",
+        );
+      }
+      cancelRunGeneration(runGenerationRef, abortRef.current);
+      activeRequestSequenceRef.current++;
+      const generation = beginRunGeneration(runGenerationRef);
+      const controller = generation.controller;
+      const isActiveRun = () =>
+        abortRef.current === controller &&
+        isRunGenerationActive(runGenerationRef, generation);
+      abortRef.current = controller;
+      setStatus("running");
+      setRunStartedAt(Date.now());
+      setCurrentPhase("RENDERING AI PRODUCER DRAFT");
+      const design = await buildMedleyDesign(orderedLibrary, controller.signal);
+      if (!isActiveRun()) {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      await runAutomaticWorkflow(
+        orderedLibrary,
+        controller.signal,
+        design,
+        null,
+        {
+          kind: "apply_producer_plan",
+          plan: proposedPlan,
+          diagnosis,
+        },
+      );
+    } catch (error: any) {
+      if (error?.name === "AbortError") {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      setCandidateReviewError(
+        error?.message || "Could not render the AI Producer revision.",
+      );
+      setStatus(isFinalizedSession ? "completed" : "manual_review_required");
+    } finally {
+      setCandidateReviewBusy(false);
+    }
+  };
+
+  const handleFixTransitionsFromReview = async (
+    targetSessionId: string,
+    tweaks: Array<{ transitionId: string; preset: CorrectionPreset }>,
+    baseCandidateId: string,
+    isFinalizedSession: boolean,
+    canAddDraftInSession: boolean,
+  ) => {
+    if (!tweaks.length) return;
+    if (!isFinalizedSession && canAddDraftInSession) {
+      await runCandidateFollowUpAction(targetSessionId, {
+        kind: "fix_transitions",
+        tweaks,
+        baseCandidateId,
+      });
+      return;
+    }
+    // Session is already finalized or at its 3-draft limit: preserve every
+    // existing draft and final MP3 untouched in History, and start a fresh session.
+    setCandidateReviewBusy(true);
+    setCandidateReviewError(null);
+    try {
+      let matchingRaw: any = null;
+      const directCpResponse = await fetch(
+        `/api/checkpoint/${encodeURIComponent(targetSessionId)}`,
+      );
+      if (directCpResponse.ok) {
+        matchingRaw = await directCpResponse.json().catch(() => null);
+      }
+      if (!matchingRaw || matchingRaw?.schemaVersion !== 3) {
+        const cpResponse = await fetch("/api/checkpoints");
+        const cpPayload = await cpResponse.json().catch(() => null);
+        const list = Array.isArray(cpPayload)
+          ? cpPayload
+          : Array.isArray(cpPayload?.checkpoints)
+            ? cpPayload.checkpoints
+            : [];
+        matchingRaw = list.find(
+          (item: any) =>
+            item?.sessionId === targetSessionId && item?.schemaVersion === 3,
+        );
+      }
+      const parsed = AutomaticWorkflowCheckpointSchema.safeParse(matchingRaw);
+      let trackIds: string[] = parsed.success
+        ? parsed.data.arrangementPlan?.orderedTrackIds ??
+          parsed.data.selectedTrackIds ??
+          parsed.data.projectBrief?.recommendedOrderIds ??
+          []
+        : [];
+      if (trackIds.length < 2 && manualReviewData?.review) {
+        const baseCandidate =
+          manualReviewData.review.candidates.find(
+            (candidate) => candidate.candidateId === baseCandidateId,
+          ) ?? manualReviewData.review.candidates[0];
+        const seams =
+          baseCandidate?.resolvedTransitions?.length
+            ? baseCandidate.resolvedTransitions
+            : baseCandidate?.journeyMap?.seams?.length
+              ? baseCandidate.journeyMap.seams
+              : baseCandidate?.transitionPreviews ?? [];
+        const derived: string[] = [];
+        for (const seam of seams) {
+          if (!derived.includes(seam.fromTrackId)) derived.push(seam.fromTrackId);
+          if (!derived.includes(seam.toTrackId)) derived.push(seam.toTrackId);
+        }
+        if (derived.length >= 2) {
+          trackIds = derived;
+        }
+      }
+      const orderedLibrary = trackIds
+        .map((id) => library.find((entry) => entry.id === id))
+        .filter((entry): entry is LibraryFile => Boolean(entry));
+      if (orderedLibrary.length < 2) {
+        throw new Error(
+          "The songs from this medley are no longer all present in your library.",
+        );
+      }
+      cancelRunGeneration(runGenerationRef, abortRef.current);
+      activeRequestSequenceRef.current++;
+      const generation = beginRunGeneration(runGenerationRef);
+      const controller = generation.controller;
+      const isActiveRun = () =>
+        abortRef.current === controller &&
+        isRunGenerationActive(runGenerationRef, generation);
+      abortRef.current = controller;
+      setStatus("running");
+      setRunStartedAt(Date.now());
+      setCurrentPhase("APPLYING BATCH TWEAKS");
+      const design = await buildMedleyDesign(orderedLibrary, controller.signal);
+      if (!isActiveRun()) {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      await runAutomaticWorkflow(
+        orderedLibrary,
+        controller.signal,
+        design,
+        null,
+        {
+          kind: "fix_transitions",
+          tweaks,
+          baseCandidateId,
+        },
+      );
+    } catch (error: any) {
+      if (error?.name === "AbortError") {
+        setStatus("idle");
+        setRunStartedAt(null);
+        return;
+      }
+      setCandidateReviewError(
+        error?.message || "Could not apply those transition tweaks in a new session.",
+      );
+      setStatus(isFinalizedSession ? "completed" : "manual_review_required");
     } finally {
       setCandidateReviewBusy(false);
     }
@@ -2663,6 +3029,10 @@ export default function App() {
         ? "cheaper-inference"
         : "openrouter"
       : config.provider;
+  const effectiveCurrentPhase =
+    status === "running"
+      ? sessionManager.currentPhase || metricsManager.metrics?.phase || null
+      : metricsManager.metrics?.phase || sessionManager.currentPhase || null;
   const workflowPresentation = deriveWorkflowPresentation({
     status,
     review: manualReviewData?.review,
@@ -2676,8 +3046,7 @@ export default function App() {
         : activeUiProvider === "gemini"
           ? "Gemini"
           : "OpenRouter",
-    currentPhase:
-      metricsManager.metrics?.phase ?? sessionManager.currentPhase ?? null,
+    currentPhase: effectiveCurrentPhase,
     preAnalysisProgress: metricsManager.preAnalysisProgress,
     renderProgress: metricsManager.renderProgress,
     streamStatus,
@@ -2692,9 +3061,7 @@ export default function App() {
   const renderDiagnostics = (defaultOpen = false) => (
     <DiagnosticsDrawer
       status={status}
-      currentPhase={
-        metricsManager.metrics?.phase ?? sessionManager.currentPhase ?? null
-      }
+      currentPhase={effectiveCurrentPhase}
       iteration={metricsManager.iteration}
       activeModel={
         config.modelMode === "automatic"
@@ -2733,6 +3100,52 @@ export default function App() {
         onCancel={handleCancel}
         onNewSession={handleNewSession}
       />
+      {showConfig && (
+        <ConfigPanel
+          config={config}
+          library={library}
+          selectedTrackIds={selectedTrackIds}
+          onUpdate={setConfig}
+          onClose={() => setShowConfig(false)}
+        />
+      )}
+
+      {/* Top-level Workspace Views Tab bar */}
+      <nav aria-label="Workspace views" className="shrink-0 border-b border-white/8 bg-[#0A0A0A] px-3 sm:px-6">
+        <div
+          role="tablist"
+          aria-label="Workspace views"
+          className="mx-auto flex max-w-[1600px] items-center gap-1 py-1.5"
+        >
+          {(["workshop", "history"] as const).map((tab) => (
+            <button
+              key={tab}
+              id={`workspace-tab-${tab}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab}
+              aria-controls={`workspace-panel-${tab}`}
+              tabIndex={activeTab === tab ? 0 : -1}
+              onClick={() => setActiveTab(tab)}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = getAdjacentTab(activeTab, event.key as "ArrowLeft" | "ArrowRight" | "Home" | "End");
+                setActiveTab(next);
+                requestAnimationFrame(() => document.getElementById(`workspace-tab-${next}`)?.focus());
+              }}
+              className={`min-h-11 px-4 py-1 text-xs font-semibold rounded-lg transition-all ${
+                activeTab === tab
+                  ? "text-[var(--signal-creative)] bg-[var(--signal-creative)]/10 border border-[var(--signal-creative)]/20"
+                  : "text-[var(--text-secondary)] hover:text-white border border-transparent"
+              }`}
+            >
+              {tab === "workshop" ? "Session" : "History"}
+            </button>
+          ))}
+        </div>
+      </nav>
+
       {activeTab === "workshop" && (
         <WorkflowStageRail presentation={workflowPresentation} />
       )}
@@ -2744,15 +3157,6 @@ export default function App() {
         >
           {workflowPresentation.connectionNotice}
         </div>
-      )}
-      {showConfig && (
-        <ConfigPanel
-          config={config}
-          library={library}
-          selectedTrackIds={selectedTrackIds}
-          onUpdate={setConfig}
-          onClose={() => setShowConfig(false)}
-        />
       )}
 
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-visible lg:overflow-hidden">
@@ -2785,55 +3189,35 @@ export default function App() {
         )}
 
         <section className="flex-1 min-w-0 min-h-[70vh] lg:min-h-0 flex flex-col bg-[var(--surface-deep)] overflow-hidden">
-          {/* Tab bar */}
-          <div role="tablist" aria-label="Workspace views" className="min-h-11 border-b border-[#1A1A1A] flex items-center px-4 gap-1 shrink-0 bg-[#0A0A0A]">
-            {(["workshop", "history"] as const).map((tab) => (
-              <button
-                key={tab}
-                id={`workspace-tab-${tab}`}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab}
-                aria-controls={`workspace-panel-${tab}`}
-                tabIndex={activeTab === tab ? 0 : -1}
-                onClick={() => setActiveTab(tab)}
-                onKeyDown={(event) => {
-                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                  event.preventDefault();
-                  const next = getAdjacentTab(activeTab, event.key as "ArrowLeft" | "ArrowRight" | "Home" | "End");
-                  setActiveTab(next);
-                  requestAnimationFrame(() => document.getElementById(`workspace-tab-${next}`)?.focus());
-                }}
-                className={`min-h-11 px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
-                  activeTab === tab
-                    ? "text-[var(--signal-creative)] bg-[var(--signal-creative)]/10 border border-[var(--signal-creative)]/20"
-                    : "text-[var(--text-secondary)] hover:text-white border border-transparent"
-                }`}
-              >
-                {tab === "workshop" ? "Session" : "History"}
-              </button>
-            ))}
-          </div>
-
-          {newSessionReady && (
+          {newSessionReady && activeTab === "workshop" && (
             <div
               role="status"
               aria-live="polite"
               data-testid="new-session-ready"
-              className="shrink-0 border-b border-[var(--signal-verified)]/20 bg-[var(--signal-verified)]/[0.045] px-4 py-3 sm:px-5 flex items-center gap-3 animate-fade-in"
+              className="shrink-0 border-b border-[var(--signal-verified)]/20 bg-[var(--signal-verified)]/[0.045] px-4 py-2.5 sm:px-5 flex items-center justify-between gap-3 animate-fade-in"
             >
-              <CircleCheck
-                aria-hidden="true"
-                className="w-4 h-4 text-[var(--signal-verified)] shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  Fresh session ready
-                </div>
-                <div className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Previous run state cleared. Your library and history are still available.
+              <div className="flex items-center gap-3 min-w-0">
+                <CircleCheck
+                  aria-hidden="true"
+                  className="w-4 h-4 text-[var(--signal-verified)] shrink-0"
+                />
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Fresh session ready
+                  </span>
+                  <span className="text-xs text-[var(--text-secondary)] ml-2">
+                    Previous run state cleared. Your library and history are still available.
+                  </span>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setNewSessionReady(false)}
+                aria-label="Dismiss fresh session notice"
+                className="compact-control rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-white"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
@@ -2845,6 +3229,7 @@ export default function App() {
           >
           {activeTab === "history" ? (
             <HistoryBrowser
+              libraryFiles={library}
               onLoadSession={loadFromHistory}
               onOpenReviewable={openReviewableFromHistory}
             />
@@ -2854,7 +3239,22 @@ export default function App() {
               library={library}
               selectedLibrary={selectedLibrary}
               config={config}
-              onUpdateConfig={(partial) => setConfig((prev) => ({ ...prev, ...partial }))}
+              onUpdateConfig={(partial) => {
+                setConfig((prev) => {
+                  const next = { ...prev, ...partial };
+                  void fetch("/api/config/ui", {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      ...next,
+                      geminiApiKey: "",
+                      openrouterApiKey: "",
+                      cheaperInferenceApiKey: "",
+                    }),
+                  }).catch(() => {});
+                  return next;
+                });
+              }}
               canStart={canStart}
               engineStatus={engineStatus}
               hasProviderKey={hasProviderKey}
@@ -2905,6 +3305,47 @@ export default function App() {
               }
               onReject={(candidateId, tags) =>
                 void rejectCandidatePreference(candidateId, tags)
+              }
+              onGenerateAlternateDraft={() =>
+                void runCandidateFollowUpAction(
+                  manualReviewData.review.sessionId,
+                  { kind: "generate_alternate" },
+                )
+              }
+              onFixTransition={(transitionId, preset) =>
+                void runCandidateFollowUpAction(
+                  manualReviewData.review.sessionId,
+                  { kind: "fix_transition", transitionId, preset },
+                )
+              }
+              onFixTransitions={(tweaks, baseCandidateId) =>
+                void handleFixTransitionsFromReview(
+                  manualReviewData.review.sessionId,
+                  tweaks,
+                  baseCandidateId,
+                  Boolean(manualReviewData.review.final?.integrityVerified),
+                  manualReviewData.review.candidateCount <
+                    manualReviewData.review.maximumCandidates,
+                )
+              }
+              onReorderTracks={(orderedTrackIds) =>
+                void handleReorderSongsFromReview(
+                  manualReviewData.review.sessionId,
+                  orderedTrackIds,
+                  Boolean(manualReviewData.review.final?.integrityVerified),
+                  manualReviewData.review.candidateCount <
+                    manualReviewData.review.maximumCandidates,
+                )
+              }
+              onApplyProducerPlan={(proposedPlan, diagnosis) =>
+                void handleApplyProducerPlanFromReview(
+                  manualReviewData.review.sessionId,
+                  proposedPlan,
+                  diagnosis,
+                  Boolean(manualReviewData.review.final?.integrityVerified),
+                  manualReviewData.review.candidateCount <
+                    manualReviewData.review.maximumCandidates,
+                )
               }
             />
           ) : (

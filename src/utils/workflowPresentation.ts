@@ -29,10 +29,10 @@ export const WORKFLOW_STAGES: ReadonlyArray<{
   shortLabel: string;
 }> = [
   { id: "prepare", label: "Prepare", shortLabel: "Prepare" },
-  { id: "analyze", label: "Analyze and plan", shortLabel: "Plan" },
+  { id: "analyze", label: "Analyze & plan", shortLabel: "Plan" },
   { id: "render", label: "Render drafts", shortLabel: "Render" },
-  { id: "review", label: "Choose", shortLabel: "Choose" },
-  { id: "verify", label: "Verify final", shortLabel: "Verify" },
+  { id: "review", label: "Review & pick", shortLabel: "Review" },
+  { id: "verify", label: "Final MP3", shortLabel: "Final" },
 ];
 
 export type WorkflowPresentation = {
@@ -95,7 +95,9 @@ function result(
 export function deriveWorkflowPresentation(
   input: WorkflowPresentationInput,
 ): WorkflowPresentation {
-  const review = input.review;
+  // Never let stale manualReviewData from an earlier draft or finalized session
+  // hijack live progress while a new draft or branched session is actively running.
+  const review = input.status === "running" ? null : input.review;
   const verifiedFinal =
     review?.status === "finalized" &&
     review.final?.integrityVerified === true;
@@ -140,6 +142,7 @@ export function deriveWorkflowPresentation(
   }
 
   if (
+    input.status !== "running" &&
     review &&
     (review.candidateCount > 0 ||
       ["draft_ready", "review_required", "recoverable_error"].includes(
@@ -220,11 +223,37 @@ export function deriveWorkflowPresentation(
   }
 
   if (input.status === "running") {
-    const phase = (input.currentPhase ?? "").toLowerCase();
+    const rawPhase = (input.currentPhase ?? "").trim();
+    const phase = rawPhase.toLowerCase();
+    const isPolishing =
+      phase.includes("seam_repair") ||
+      phase.includes("polishing") ||
+      phase.includes("polish") ||
+      phase.includes("repairing") ||
+      phase.includes("repair") ||
+      phase.includes("correction");
+    if (isPolishing) {
+      const passMatch = rawPhase.match(/\(\s*pass\s+(\d+\s*\/\s*\d+)\s*\)/i);
+      const title = passMatch
+        ? `Polishing rough transitions (Pass ${passMatch[1].replace(/\s+/g, "")})`
+        : "Polishing rough transitions";
+      return result(input, {
+        stageId: "render",
+        title,
+        message:
+          "Testing cleaner seam strategies locally before finalizing your draft.",
+        nextStep:
+          "Your draft will open for listening as soon as seam polishing finishes.",
+        preservedWork:
+          "Automatic seam polishing runs internally — none of your 3 draft slots are used.",
+        tone: "active",
+        isVerifiedFinal: false,
+      });
+    }
     const isRendering =
       Boolean(input.renderProgress) ||
-      ["render", "build", "ffmpeg", "candidate", "review"].some((term) =>
-        phase.includes(term),
+      ["render", "build", "ffmpeg", "candidate", "review", "tweak", "fix"].some(
+        (term) => phase.includes(term),
       );
     if (isRendering) {
       return result(input, {

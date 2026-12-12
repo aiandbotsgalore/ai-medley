@@ -6,6 +6,7 @@ import { execFile, spawn } from "child_process";
 import { createRequire } from "module";
 import ffmpegPath from "ffmpeg-static";
 import MusicTempo from "music-tempo";
+import { detectMixDeadAirZones, type DeadAirZone } from "../server/deadAirTrimmer";
 import { buildTrackIntelligence } from "./medleyIntelligence";
 import {
   LOCAL_ANALYZER_VERSION,
@@ -2342,6 +2343,8 @@ export async function analyzeMedleyQuality(
   integratedLUFS: number | null;
   loudnessRange: number | null;
   truePeak: number | null;
+  deadAirZones: DeadAirZone[];
+  longestDeadAirSec: number;
   overallQualityNote: string;
   rawOutput?: string;
 }> {
@@ -2355,14 +2358,14 @@ export async function analyzeMedleyQuality(
     );
   }
 
-  // Use ffmpeg loudnorm in measurement mode (most reliable for this use case)
+  // Single FFmpeg pass measures both EBU R128 loudness and internal dead-air / near-silent spans.
   const loudnormOutput = await execFfmpeg(
     [
       "-hide_banner",
       "-i",
       absolutePath,
       "-af",
-      "loudnorm=print_format=json",
+      "loudnorm=print_format=json,silencedetect=noise=-34dB:d=2.5",
       "-f",
       "null",
       "-",
@@ -2381,6 +2384,12 @@ export async function analyzeMedleyQuality(
   const integrated = stats?.input_i ? Number(stats.input_i) : null;
   const lra = stats?.input_lra ? Number(stats.input_lra) : null;
   const truePeak = stats?.input_tp ? Number(stats.input_tp) : null;
+  const totalDurationSec = parseDuration(loudnormOutput);
+  const { deadAirZones, longestDeadAirSec } = detectMixDeadAirZones(
+    loudnormOutput,
+    totalDurationSec,
+    2.5,
+  );
 
   let note = "Quality analysis completed.";
   if (integrated !== null) {
@@ -2391,11 +2400,16 @@ export async function analyzeMedleyQuality(
   if (truePeak !== null && truePeak > -0.8) {
     note += " True peak is high — consider limiting.";
   }
+  if (longestDeadAirSec >= 3.0) {
+    note += ` Warning: ${longestDeadAirSec.toFixed(1)}s stretch of near-silent audio detected.`;
+  }
 
   return {
     integratedLUFS: integrated !== null ? round(integrated, 2) : null,
     loudnessRange: lra !== null ? round(lra, 2) : null,
     truePeak: truePeak !== null ? round(truePeak, 2) : null,
+    deadAirZones,
+    longestDeadAirSec,
     overallQualityNote: note,
     rawOutput: loudnormOutput,
   };

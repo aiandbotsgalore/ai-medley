@@ -64,6 +64,11 @@ const concerning = analyzeTransitionPreviewSamples({
 assert.equal(concerning.technicallyValid, false);
 assert.ok(concerning.longestSilenceSec > 0.9);
 assert.ok((concerning.loudnessJumpDb ?? 0) > 8);
+assert.ok(
+  typeof concerning.signedLoudnessDeltaDb === "number" &&
+    concerning.signedLoudnessDeltaDb < -8,
+  "Dropping from louder outgoing to quieter incoming must report negative signedLoudnessDeltaDb",
+);
 assert.ok(concerning.spectralShock > 0.5);
 assert.equal(concerning.vocalCollisionRisk, 0.8);
 assert.equal(concerning.plannedTimingDeltaSec, 0.6);
@@ -89,6 +94,47 @@ const clipped = analyzeTransitionPreviewSamples({
 });
 assert.equal(clipped.technicallyValid, false);
 assert.ok(clipped.hardFailures.some((failure) => /clipping/i.test(failure)));
+
+// --- #3 Post-Trim Timing Delta ---
+// Large intentional dead-air trim (> 120s from planned) must measure delta against postTrim*,
+// avoiding both the fake "planned timing" warning and Zod .max(120) validation crashes.
+const postTrimClean = analyzeTransitionPreviewSamples({
+  samples: stereoSignal(4, (time) => Math.sin(time * Math.PI * 2 * 440) * 0.25),
+  expectedDurationSec: 4,
+  timing: {
+    plannedFromExitSec: 215,
+    plannedToEntrySec: 0,
+    postTrimFromExitSec: 70,
+    postTrimToEntrySec: 6,
+    actualFromExitSec: 70.1,
+    actualToEntrySec: 6.05,
+  },
+  measuredAt: "2026-07-26T00:00:00.000Z",
+});
+assert.equal(postTrimClean.technicallyValid, true);
+assert.equal(postTrimClean.plannedTimingDeltaSec, 0.15);
+assert.equal(
+  postTrimClean.warnings.some((warning) => /planned timing/i.test(warning)),
+  false,
+  "Intentional dead-air trimming must not trigger a fake planned timing warning",
+);
+
+// Even without postTrim*, huge deltas (> 120s) must clamp safely to 120 without Zod crash
+const hugeDeltaClamped = analyzeTransitionPreviewSamples({
+  samples: stereoSignal(4, (time) => Math.sin(time * Math.PI * 2 * 440) * 0.25),
+  expectedDurationSec: 4,
+  timing: {
+    plannedFromExitSec: 220,
+    plannedToEntrySec: 0,
+    actualFromExitSec: 60,
+    actualToEntrySec: 10,
+  },
+  measuredAt: "2026-07-26T00:00:00.000Z",
+});
+assert.equal(hugeDeltaClamped.plannedTimingDeltaSec, 120);
+assert.ok(
+  hugeDeltaClamped.warnings.some((warning) => /planned timing/i.test(warning)),
+);
 
 assert.throws(
   () =>

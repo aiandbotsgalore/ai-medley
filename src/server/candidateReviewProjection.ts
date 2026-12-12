@@ -3,11 +3,17 @@ import path from "node:path";
 import type { AutomaticSessionStateV1 } from "../types/automaticWorkflowV4";
 import {
   MAX_COMPLETE_CANDIDATES,
+  type CandidateAutoRepairSummary,
   type CandidateManifest,
   type QualityReview,
   type RenderCandidate,
   type TransitionPreviewQuality,
 } from "../types/specialistWorkflow";
+import {
+  MEDLEY_QUALITY_THRESHOLDS,
+  type DraftQualityOutcome,
+  type DraftVerificationCoverage,
+} from "../shared/qualityThresholds";
 import { assertRegisteredSafeFile, sha256File } from "./candidateStore";
 import type { FinalizationJournal } from "./finalizationTransaction";
 
@@ -104,6 +110,19 @@ export type CandidateReviewItem = {
   reviewStatus: RenderCandidate["reviewStatus"];
   reviewSummary: string;
   reviewModel: string | null;
+  reviewSource?: QualityReview["reviewSource"] | null;
+  reviewMetrics?: {
+    overallScore: number;
+    transitionSmoothness: number;
+    emotionalArc: number;
+    performerIdentity: number;
+  } | null;
+  seamScores?: NonNullable<QualityReview["seamScores"]>;
+  deadAirZones?: NonNullable<RenderCandidate["deadAirZones"]>;
+  blockingDeadAirCount?: number;
+  qualityOutcome?: DraftQualityOutcome | null;
+  verificationCoverage?: DraftVerificationCoverage | null;
+  autoRepairSummary?: CandidateAutoRepairSummary | null;
   transitionConcerns: CandidateTransitionConcern[];
   transitionPreviews: CandidateTransitionPreview[];
   resolvedTransitions?: CandidateReviewResolvedTransition[];
@@ -158,10 +177,14 @@ function latestForCandidate<T extends { candidateId: string }>(
 
 function describeReview(review: QualityReview | null) {
   if (!review) return "This draft has not received a musical review yet.";
-  if (review.approved) return "OpenRouter approved this draft after listening to it.";
+  const reviewer =
+    review.reviewSource === "gemini_decisions_audio"
+      ? "Gemini Decisions"
+      : "OpenRouter";
+  if (review.approved) return `${reviewer} approved this draft after listening to it.`;
   if (review.blockingIssues.length) return review.blockingIssues.join(" ");
   if (review.corrections.length) return review.corrections.map((item) => item.issue).join(" ");
-  return "OpenRouter did not approve this draft and did not provide a usable correction.";
+  return `${reviewer} did not approve this draft and did not provide a usable correction.`;
 }
 
 function describePlanChanges(
@@ -463,6 +486,29 @@ export function buildCandidateReviewProjection(input: {
       reviewStatus: candidate.reviewStatus,
       reviewSummary: describeReview(review),
       reviewModel: review?.reviewModel ?? null,
+      reviewSource: review?.reviewSource ?? null,
+      reviewMetrics: review
+        ? {
+            overallScore: review.overallScore,
+            transitionSmoothness: review.transitionSmoothness,
+            emotionalArc: review.emotionalArc,
+            performerIdentity: review.performerIdentity,
+          }
+        : null,
+      seamScores: review?.seamScores ?? [],
+      deadAirZones: candidate.deadAirZones ?? [],
+      blockingDeadAirCount: (candidate.deadAirZones ?? []).filter(
+        (zone) => zone.durationSec >= MEDLEY_QUALITY_THRESHOLDS.blockingDeadAirSec,
+      ).length,
+      qualityOutcome:
+        candidate.qualityOutcome ??
+        candidate.autoRepairSummary?.qualityOutcome ??
+        null,
+      verificationCoverage:
+        candidate.verificationCoverage ??
+        candidate.autoRepairSummary?.verificationCoverage ??
+        null,
+      autoRepairSummary: candidate.autoRepairSummary ?? null,
       transitionConcerns: (review?.corrections ?? []).map((correction) => ({
         transitionId: correction.transitionId,
         issue: correction.issue,

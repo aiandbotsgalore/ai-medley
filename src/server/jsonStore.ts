@@ -49,6 +49,10 @@ export function writeBytesAtomic(filePath: string, bytes: Buffer | string) {
   }
 }
 
+export function writeJsonAtomic(filePath: string, data: unknown) {
+  writeBytesAtomic(filePath, `${JSON.stringify(data, null, 2)}\n`);
+}
+
 export function ensureJsonArrayFile(filePath: string) {
   if (fs.existsSync(filePath)) {
     readJsonArrayFile(filePath);

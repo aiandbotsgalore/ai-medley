@@ -25,6 +25,9 @@ export type ServerTransitionExecutionRecord = {
   success: boolean;
   actualFromExitSec: number | null;
   actualToEntrySec: number | null;
+  postTrimFromExitSec?: number | null;
+  postTrimToEntrySec?: number | null;
+  dependencyFingerprint?: string | null;
   previewPath: string | null;
   // Optional for restart compatibility with transition executions completed
   // before registered preview evidence was introduced.
@@ -145,6 +148,12 @@ function assertFiniteSectionTime(
   label: string,
   value: unknown,
   section: { startSec: number; endSec: number } | undefined,
+  options?: {
+    postTrimSec?: number | null;
+    sourceDurationSec?: number;
+    minBoundSec?: number;
+    maxBoundSec?: number;
+  },
 ) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     errors.push(`${label}: Missing finite resolved timing`);
@@ -152,6 +161,48 @@ function assertFiniteSectionTime(
   }
   if (!section) {
     errors.push(`${label}: Selected section is unavailable for validation`);
+    return;
+  }
+  const hasServerPostTrim =
+    typeof options?.postTrimSec === "number" &&
+    Number.isFinite(options.postTrimSec);
+  if (hasServerPostTrim) {
+    const sourceDuration = options?.sourceDurationSec;
+    if (
+      typeof sourceDuration === "number" &&
+      Number.isFinite(sourceDuration) &&
+      value > sourceDuration + 0.001
+    ) {
+      errors.push(`${label}: Post-trim resolved timing exceeds source duration`);
+      return;
+    }
+    if (
+      typeof options?.minBoundSec === "number" &&
+      Number.isFinite(options.minBoundSec) &&
+      value <= options.minBoundSec + 0.001
+    ) {
+      errors.push(`${label}: Post-trim resolved timing overlaps previous segment`);
+      return;
+    }
+    if (
+      typeof options?.maxBoundSec === "number" &&
+      Number.isFinite(options.maxBoundSec) &&
+      value >= options.maxBoundSec - 0.001
+    ) {
+      errors.push(`${label}: Post-trim resolved timing overlaps next segment`);
+      return;
+    }
+    // Allow beat snapping around the server-recorded post-trim anchor (up to 1.0s)
+    // or anywhere inside the original section bounds.
+    const withinSection =
+      value >= section.startSec - 0.001 && value <= section.endSec + 0.001;
+    const withinPostTrimWindow =
+      Math.abs(value - (options!.postTrimSec as number)) <= 1.001;
+    if (!withinSection && !withinPostTrimWindow) {
+      errors.push(
+        `${label}: Resolved timing is outside both the selected section and server post-trim anchor`,
+      );
+    }
     return;
   }
   if (value < section.startSec - 0.001 || value > section.endSec + 0.001) {
@@ -183,7 +234,8 @@ export function resolveAutomaticRenderTransitions(input: {
   }
 
   const transitions: ResolvedTransition[] = [];
-  for (const planned of input.plan.transitions) {
+  for (let index = 0; index < input.plan.transitions.length; index++) {
+    const planned = input.plan.transitions[index];
     const record = input.executionRecords[planned.transitionId];
     if (!record) {
       errors.push(`${planned.transitionId}: Missing server execution record`);
@@ -212,17 +264,57 @@ export function resolveAutomaticRenderTransitions(input: {
 
     const fromSection = input.context.sectionsById.get(planned.fromSectionId);
     const toSection = input.context.sectionsById.get(planned.toSectionId);
+    const prevPlanned = index > 0 ? input.plan.transitions[index - 1] : null;
+    const prevRecord = prevPlanned
+      ? input.executionRecords[prevPlanned.transitionId]
+      : undefined;
+    const prevEntryBound =
+      prevPlanned && prevPlanned.toTrackId === planned.fromTrackId
+        ? typeof prevRecord?.actualToEntrySec === "number" &&
+          Number.isFinite(prevRecord.actualToEntrySec)
+          ? prevRecord.actualToEntrySec
+          : prevPlanned.toEntrySec
+        : undefined;
+    const nextPlanned =
+      index + 1 < input.plan.transitions.length
+        ? input.plan.transitions[index + 1]
+        : null;
+    const nextRecord = nextPlanned
+      ? input.executionRecords[nextPlanned.transitionId]
+      : undefined;
+    const nextExitBound =
+      nextPlanned && nextPlanned.fromTrackId === planned.toTrackId
+        ? typeof nextRecord?.actualFromExitSec === "number" &&
+          Number.isFinite(nextRecord.actualFromExitSec)
+          ? nextRecord.actualFromExitSec
+          : nextPlanned.fromExitSec
+        : undefined;
+
     assertFiniteSectionTime(
       errors,
       `${planned.transitionId}.actualFromExitSec`,
       record.actualFromExitSec,
       fromSection,
+      {
+        postTrimSec: record.postTrimFromExitSec,
+        sourceDurationSec: input.context.durationsByTrackId.get(
+          planned.fromTrackId,
+        ),
+        minBoundSec: prevEntryBound,
+      },
     );
     assertFiniteSectionTime(
       errors,
       `${planned.transitionId}.actualToEntrySec`,
       record.actualToEntrySec,
       toSection,
+      {
+        postTrimSec: record.postTrimToEntrySec,
+        sourceDurationSec: input.context.durationsByTrackId.get(
+          planned.toTrackId,
+        ),
+        maxBoundSec: nextExitBound,
+      },
     );
     if (
       requestErrors.length ||

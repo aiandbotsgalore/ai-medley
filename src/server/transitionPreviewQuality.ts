@@ -12,6 +12,8 @@ const MAX_DECODED_BYTES = 32 * 1024 * 1024;
 export type TransitionPreviewTiming = {
   plannedFromExitSec: number;
   plannedToEntrySec: number;
+  postTrimFromExitSec?: number;
+  postTrimToEntrySec?: number;
   actualFromExitSec: number;
   actualToEntrySec: number;
 };
@@ -199,10 +201,12 @@ export function analyzeTransitionPreviewSamples(input: {
   const seamEnergyDip = clamp01(1 - centerRms / outerRms);
   const leftRms = segmentRms(frameRms, 0.05, 0.3);
   const rightRms = segmentRms(frameRms, 0.7, 0.95);
-  const loudnessJumpDb =
+  const signedLoudnessDeltaDb =
     leftRms > 1e-8 && rightRms > 1e-8
-      ? Math.abs(amplitudeToDb(rightRms) - amplitudeToDb(leftRms))
+      ? round(amplitudeToDb(rightRms) - amplitudeToDb(leftRms), 3)
       : null;
+  const loudnessJumpDb =
+    signedLoudnessDeltaDb !== null ? Math.abs(signedLoudnessDeltaDb) : null;
 
   const leftBrightness = highFrequencyProxy(
     input.samples,
@@ -229,13 +233,26 @@ export function analyzeTransitionPreviewSamples(input: {
       ? null
       : clamp01(input.vocalEvidence.risk);
   const vocalConfidence = clamp01(input.vocalEvidence?.confidence ?? 0);
-  const plannedTimingDeltaSec =
-    Math.abs(
-      input.timing.actualFromExitSec - input.timing.plannedFromExitSec,
-    ) +
-    Math.abs(
-      input.timing.actualToEntrySec - input.timing.plannedToEntrySec,
-    );
+  const referenceFromExitSec =
+    typeof input.timing.postTrimFromExitSec === "number" &&
+    Number.isFinite(input.timing.postTrimFromExitSec)
+      ? input.timing.postTrimFromExitSec
+      : input.timing.plannedFromExitSec;
+  const referenceToEntrySec =
+    typeof input.timing.postTrimToEntrySec === "number" &&
+    Number.isFinite(input.timing.postTrimToEntrySec)
+      ? input.timing.postTrimToEntrySec
+      : input.timing.plannedToEntrySec;
+  const rawPlannedTimingDeltaSec =
+    Math.abs(input.timing.actualFromExitSec - referenceFromExitSec) +
+    Math.abs(input.timing.actualToEntrySec - referenceToEntrySec);
+  const plannedTimingDeltaSec = Math.min(
+    120,
+    Math.max(
+      0,
+      Number.isFinite(rawPlannedTimingDeltaSec) ? rawPlannedTimingDeltaSec : 0,
+    ),
+  );
   const clippingRatio =
     input.samples.length > 0 ? clippedSamples / input.samples.length : 1;
   const longestSilenceSec =
@@ -298,6 +315,7 @@ export function analyzeTransitionPreviewSamples(input: {
     seamEnergyDip: round(seamEnergyDip),
     loudnessJumpDb:
       loudnessJumpDb === null ? null : round(loudnessJumpDb, 3),
+    signedLoudnessDeltaDb,
     spectralShock: round(spectralShock),
     rhythmDiscontinuity: rhythm,
     vocalCollisionRisk: vocalRisk === null ? null : round(vocalRisk),

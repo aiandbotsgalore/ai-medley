@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "description": "Curated human-reviewed reference transitions for calibrating classifySeamHealth thresholds across diverse genres, tempos, loudness profiles, and intentional transition styles.",
+  "cases": [
+    {
+      "id": "smooth-pop-harmonic",
+      "genre": "Pop / Indie (122 -> 124 BPM)",
+      "style": "harmonic_blend",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "good",
+      "notes": "Clean key-matched vocal-free chorus-to-verse blend.",
+      "ai": { "smoothnessPercent": 88, "deadAirProb": 0.04, "loudnessJumpProb": 0.08, "vocalClashProb": 0.06, "rhythmClashProb": 0.07 },
+      "pcm": { "loudnessJumpDb": 1.2, "signedLoudnessDeltaDb": 0.8, "silenceRatio": 0.0, "longestSilenceSec": 0.0, "seamEnergyDip": 0.12, "spectralShock": 0.14, "rhythmDiscontinuity": 0.11, "clippingRatio": 0 }
+    },
+    {
+      "id": "loudness-jump-acoustic-to-metal",
+      "genre": "Acoustic Folk -> Heavy Rock (95 -> 130 BPM)",
+      "style": "smooth_blend",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "bad",
+      "notes": "Jarring +9.2 dB volume slam that needs level_match_seam.",
+      "ai": { "smoothnessPercent": 58, "deadAirProb": 0.05, "loudnessJumpProb": 0.86, "vocalClashProb": 0.06, "rhythmClashProb": 0.22 },
+      "pcm": { "loudnessJumpDb": 9.2, "signedLoudnessDeltaDb": 9.2, "silenceRatio": 0.01, "longestSilenceSec": 0.04, "seamEnergyDip": 0.15, "spectralShock": 0.55, "clippingRatio": 0 }
+    },
+    {
+      "id": "vocal-clash-two-choruses",
+      "genre": "Alt Rock -> Pop Rock (118 -> 120 BPM)",
+      "style": "smooth_blend",
+      "plannedDurationSec": 5.0,
+      "humanLabel": "bad",
+      "notes": "Two lead vocalists singing simultaneously for 4 seconds.",
+      "ai": { "smoothnessPercent": 36, "deadAirProb": 0.04, "loudnessJumpProb": 0.12, "vocalClashProb": 0.84, "rhythmClashProb": 0.14 },
+      "pcm": { "loudnessJumpDb": 1.8, "signedLoudnessDeltaDb": -0.5, "silenceRatio": 0.0, "longestSilenceSec": 0.0, "vocalCollisionRisk": 0.78, "vocalCollisionConfidence": 0.82, "clippingRatio": 0 }
+    },
+    {
+      "id": "rhythm-mismatch-trainwreck",
+      "genre": "House -> Funk (128 -> 108 BPM)",
+      "style": "beat_aligned",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "bad",
+      "notes": "Off-beat drum trainwreck despite acceptable loudness.",
+      "ai": { "smoothnessPercent": 64, "deadAirProb": 0.03, "loudnessJumpProb": 0.10, "vocalClashProb": 0.08, "rhythmClashProb": 0.79 },
+      "pcm": { "loudnessJumpDb": 1.6, "silenceRatio": 0.0, "longestSilenceSec": 0.0, "rhythmDiscontinuity": 0.78, "clippingRatio": 0 }
+    },
+    {
+      "id": "intentional-dramatic-cut-drop",
+      "genre": "Ambient Intro -> Grunge Drop (84 -> 136 BPM)",
+      "style": "dramatic_cut",
+      "plannedDurationSec": 0.8,
+      "humanLabel": "good",
+      "notes": "Deliberate hard impact cut on beat 1 with moderate +6.8 dB lift and tone shift; no vocal clash or clipping.",
+      "ai": { "smoothnessPercent": 74, "deadAirProb": 0.05, "loudnessJumpProb": 0.50, "vocalClashProb": 0.05, "rhythmClashProb": 0.76 },
+      "pcm": { "loudnessJumpDb": 4.6, "signedLoudnessDeltaDb": 4.6, "silenceRatio": 0.0, "longestSilenceSec": 0.0, "spectralShock": 0.84, "rhythmDiscontinuity": 0.88, "clippingRatio": 0 }
+    },
+    {
+      "id": "intentional-reset-moment-breath",
+      "genre": "Ballad -> Upbeat Anthem (72 -> 126 BPM)",
+      "style": "reset_moment",
+      "plannedDurationSec": 3.0,
+      "humanLabel": "good",
+      "notes": "Planned ~0.9s clean breath between contrasting tempos; should NOT be flagged red.",
+      "ai": { "smoothnessPercent": 76, "deadAirProb": 0.50, "loudnessJumpProb": 0.14, "vocalClashProb": 0.04, "rhythmClashProb": 0.82 },
+      "pcm": { "loudnessJumpDb": 2.1, "silenceRatio": 0.28, "longestSilenceSec": 0.90, "seamEnergyDip": 0.88, "rhythmDiscontinuity": 0.85, "clippingRatio": 0 }
+    },
+    {
+      "id": "broken-reset-moment-excessive-dead-air",
+      "genre": "Ballad -> Upbeat Anthem (72 -> 126 BPM)",
+      "style": "reset_moment",
+      "plannedDurationSec": 3.0,
+      "humanLabel": "bad",
+      "notes": "Accidental 2.3s silent hole far beyond the planned reset breath; MUST still be flagged red.",
+      "ai": { "smoothnessPercent": 54, "deadAirProb": 0.76, "loudnessJumpProb": 0.15, "vocalClashProb": 0.03, "rhythmClashProb": 0.40 },
+      "pcm": { "loudnessJumpDb": 2.2, "silenceRatio": 0.48, "longestSilenceSec": 2.30, "seamEnergyDip": 0.96, "clippingRatio": 0 }
+    },
+    {
+      "id": "intentional-tape-brake-stop",
+      "genre": "Synthwave -> Hip-Hop (118 -> 92 BPM)",
+      "style": "tape_brake",
+      "plannedDurationSec": 2.6,
+      "humanLabel": "good",
+      "notes": "Intentional reel-to-reel slowdown into crisp breath before Beat 1.",
+      "ai": { "smoothnessPercent": 78, "deadAirProb": 0.48, "loudnessJumpProb": 0.18, "vocalClashProb": 0.04, "rhythmClashProb": 0.88 },
+      "pcm": { "loudnessJumpDb": 2.4, "silenceRatio": 0.22, "longestSilenceSec": 0.72, "seamEnergyDip": 0.84, "rhythmDiscontinuity": 0.92, "clippingRatio": 0 }
+    },
+    {
+      "id": "energy-ramp-upward-build",
+      "genre": "Progressive Build -> Drop (124 -> 128 BPM)",
+      "style": "energy_ramp",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "warn",
+      "notes": "Strong +6.4 dB upward energy lift into chorus drop; amber contrast, not a broken red seam.",
+      "ai": { "smoothnessPercent": 72, "deadAirProb": 0.04, "loudnessJumpProb": 0.62, "vocalClashProb": 0.06, "rhythmClashProb": 0.12 },
+      "pcm": { "loudnessJumpDb": 6.4, "signedLoudnessDeltaDb": 6.4, "silenceRatio": 0.0, "longestSilenceSec": 0.0, "clippingRatio": 0 }
+    },
+    {
+      "id": "energy-ramp-sudden-drop-fail",
+      "genre": "Rock Chorus -> Quiet Verse (128 -> 124 BPM)",
+      "style": "energy_ramp",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "bad",
+      "notes": "Sudden -6.8 dB energy collapse on an energy_ramp; MUST be flagged red.",
+      "ai": { "smoothnessPercent": 58, "deadAirProb": 0.12, "loudnessJumpProb": 0.68, "vocalClashProb": 0.06, "rhythmClashProb": 0.12 },
+      "pcm": { "loudnessJumpDb": 6.8, "signedLoudnessDeltaDb": -6.8, "silenceRatio": 0.02, "longestSilenceSec": 0.08, "clippingRatio": 0 }
+    },
+    {
+      "id": "pivot-note-tempo-portal",
+      "genre": "Post-Rock -> Electronic (88 -> 132 BPM)",
+      "style": "pivot_note",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "good",
+      "notes": "Frozen shared pitch portal bridging a 44 BPM gap cleanly.",
+      "ai": { "smoothnessPercent": 80, "deadAirProb": 0.08, "loudnessJumpProb": 0.14, "vocalClashProb": 0.03, "rhythmClashProb": 0.85 },
+      "pcm": { "loudnessJumpDb": 1.9, "silenceRatio": 0.02, "longestSilenceSec": 0.05, "rhythmDiscontinuity": 0.90, "clippingRatio": 0 }
+    },
+    {
+      "id": "moderate-contrast-amber",
+      "genre": "Indie Rock -> Alt Pop (110 -> 116 BPM)",
+      "style": "smooth_blend",
+      "plannedDurationSec": 4.0,
+      "humanLabel": "warn",
+      "notes": "Playable but noticeably textured 61% blend with 3.8 dB shift — amber for optional manual tweak.",
+      "ai": { "smoothnessPercent": 61, "deadAirProb": 0.12, "loudnessJumpProb": 0.38, "vocalClashProb": 0.14, "rhythmClashProb": 0.18 },
+      "pcm": { "loudnessJumpDb": 3.8, "signedLoudnessDeltaDb": 3.8, "silenceRatio": 0.02, "longestSilenceSec": 0.05, "clippingRatio": 0 }
+    }
+  ]
+}

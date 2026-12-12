@@ -30,6 +30,7 @@ export const WORKFLOW_STAGES = [
   "context_brief",
   "arrangement",
   "production",
+  "seam_repair",
   "review_candidate",
   "quality_review",
   "candidate_options",
@@ -67,6 +68,10 @@ export const TransitionStyleSchema = z.enum([
   "harmonic_blend",
   "dramatic_cut",
   "reset_moment",
+  "baton_pass",
+  "pivot_note",
+  "ghost_room",
+  "tape_brake",
   "mashup_layer",
 ]);
 
@@ -76,14 +81,39 @@ export const TransitionStyleSchema = z.enum([
 export const CorrectionPresetSchema = z.enum([
   "shorter_crossfade",
   "longer_crossfade",
+  "trim_dead_air",
+  "level_match_seam",
+  "switch_section_pair",
   "smooth_blend",
   "beat_aligned",
   "energy_ramp",
   "harmonic_blend",
   "dramatic_cut",
   "reset_moment",
+  "baton_pass",
+  "pivot_note",
+  "ghost_room",
+  "tape_brake",
   "mashup_layer",
 ]);
+
+export const DeadAirZoneSchema = z.strictObject({
+  startSec: z.number().nonnegative(),
+  endSec: z.number().nonnegative(),
+  durationSec: z.number().nonnegative(),
+});
+
+export const SeamDecisionScoreSchema = z.strictObject({
+  transitionId: Id,
+  transitionNumber: z.number().int().positive(),
+  smoothnessPercent: Score100,
+  vocalClashProb: Confidence,
+  deadAirProb: Confidence,
+  loudnessJumpProb: Confidence,
+  rhythmClashProb: Confidence,
+  chosenPreset: z.string().trim().min(1).max(100).nullable(),
+  chosenPresetConfidence: Confidence.nullable(),
+});
 
 export const ArrangementTransitionSchema = z.strictObject({
   transitionId: Id,
@@ -100,7 +130,7 @@ export const ArrangementTransitionSchema = z.strictObject({
   executionPermissions: z
     .strictObject({
       styleMutable: z.boolean().optional(),
-      allowedStyles: z.array(TransitionStyleSchema).max(7).optional(),
+      allowedStyles: z.array(TransitionStyleSchema).max(12).optional(),
       durationMutable: z.boolean().optional(),
       minDuration: z.number().positive().max(30).optional(),
       maxDuration: z.number().positive().max(30).optional(),
@@ -157,6 +187,7 @@ export const ArrangementPlanSchema = z.strictObject({
   transitions: z.array(ArrangementTransitionSchema).min(1).max(99),
   confidence: Confidence,
   warnings: WarningList,
+  callbackFinale: z.boolean().optional(),
 });
 
 export const AttemptedTransitionSchema = ArrangementTransitionSchema.extend({
@@ -193,6 +224,7 @@ export const TransitionPreviewQualitySchema = z.strictObject({
   longestSilenceSec: z.number().nonnegative().max(30),
   seamEnergyDip: z.number().min(0).max(1),
   loudnessJumpDb: z.number().nonnegative().max(120).nullable(),
+  signedLoudnessDeltaDb: z.number().min(-120).max(120).nullable().optional(),
   spectralShock: z.number().min(0).max(1),
   rhythmDiscontinuity: z.number().min(0).max(1).nullable(),
   vocalCollisionRisk: z.number().min(0).max(1).nullable(),
@@ -239,7 +271,14 @@ export const QualityReviewSchema = z.strictObject({
   schemaVersion: z.literal(1),
   // Historical text/metric-only reviews remain readable. Automatic v4 only
   // treats an actual audio review as eligible to approve a new candidate.
-  reviewSource: z.enum(["legacy_metadata", "gemini_audio", "openrouter_audio"]).optional(),
+  reviewSource: z
+    .enum([
+      "legacy_metadata",
+      "gemini_audio",
+      "openrouter_audio",
+      "gemini_decisions_audio",
+    ])
+    .optional(),
   reviewModel: z.string().trim().min(1).max(300).optional(),
   candidateId: Id,
   candidateVersion: z.number().int().positive(),
@@ -261,8 +300,53 @@ export const QualityReviewSchema = z.strictObject({
     )
     .max(20),
   warnings: WarningList,
+  seamScores: z.array(SeamDecisionScoreSchema).max(32).optional(),
+  readyToApproveProb: Confidence.optional(),
+  worstSeamSmoothness: Score100.optional(),
   reviewedAt: z.string().datetime(),
 });
+
+export const DraftQualityOutcomeSchema = z.enum([
+  "verified_clean",
+  "best_available",
+]);
+
+export const DraftVerificationCoverageSchema = z.enum([
+  "ai_and_pcm",
+  "pcm_only",
+]);
+
+export const CandidateAutoRepairSummarySchema = z.strictObject({
+  qualityOutcome: DraftQualityOutcomeSchema,
+  verificationCoverage: DraftVerificationCoverageSchema,
+  passesRun: z.number().int().min(0).max(20),
+  maxPasses: z.number().int().min(1).max(20),
+  repairedCount: z.number().int().min(0).max(99),
+  repairedSeams: z
+    .array(
+      z.strictObject({
+        transitionId: Id,
+        strategyApplied: ShortText,
+        sqiBefore: z.number().min(0).max(100).optional(),
+        sqiAfter: z.number().min(0).max(100).optional(),
+      }),
+    )
+    .max(99),
+  unresolvedSeams: z
+    .array(
+      z.strictObject({
+        transitionId: Id,
+        reason: ShortText,
+      }),
+    )
+    .max(99),
+  macroEscalated: z.boolean(),
+  postRenderVerified: z.boolean(),
+});
+
+export type CandidateAutoRepairSummary = z.infer<
+  typeof CandidateAutoRepairSummarySchema
+>;
 
 export const RenderCandidateSchema = z.strictObject({
   candidateId: Id,
@@ -293,6 +377,10 @@ export const RenderCandidateSchema = z.strictObject({
   }),
   reviewStatus: z.enum(["pending", "approved", "changes_requested"]),
   warnings: WarningList,
+  deadAirZones: z.array(DeadAirZoneSchema).max(20).optional(),
+  qualityOutcome: DraftQualityOutcomeSchema.optional(),
+  verificationCoverage: DraftVerificationCoverageSchema.optional(),
+  autoRepairSummary: CandidateAutoRepairSummarySchema.optional(),
   createdAt: z.string().datetime(),
 });
 
@@ -654,13 +742,100 @@ export function formatValidationIssues(error: z.ZodError): string[] {
   });
 }
 
-/** Mirrors the deterministic render timeline: selected sections plus a short final tail. */
+/**
+ * Computes a fair closing-track tail budget so the last song isn't artificially
+ * chopped to 30s in an 8–12 minute multi-track medley where earlier songs get
+ * 2+ minutes. Preserves the classic 30s tail for 2-track or short (<3 min) mixes.
+ */
+export function computeProportionalFinalTailSec(
+  trackCount: number,
+  referenceDurationSec?: number,
+): number {
+  if (
+    trackCount < 3 ||
+    referenceDurationSec === undefined ||
+    !Number.isFinite(referenceDurationSec) ||
+    referenceDurationSec < 180
+  ) {
+    return 30;
+  }
+  const fairShare = referenceDurationSec / trackCount;
+  if (fairShare < 90) {
+    return 30;
+  }
+  return Math.max(30, Math.min(115, Math.round(fairShare * 0.75)));
+}
+
+/**
+ * Track Share Fairness Rule for 3+ song medleys (>= 3 min):
+ * - Prevents any single song from hogging half the medley while starving others.
+ * - Prevents any song (opening, middle, OR closing) from getting squeezed into
+ *   a tiny sliver (e.g., 14s while another song gets 5:36).
+ */
+export function computeTrackShareBounds(
+  trackCount: number,
+  targetDurationSec: number,
+): {
+  maxTrackShare: number;
+  maxSegmentSec: number;
+  minSegmentSec: number;
+  maxSpreadRatio: number;
+} | null {
+  if (
+    trackCount < 3 ||
+    !Number.isFinite(targetDurationSec) ||
+    targetDurationSec <= 0
+  ) {
+    return null;
+  }
+  if (targetDurationSec < 180) {
+    return {
+      maxTrackShare: 0.8,
+      maxSegmentSec: targetDurationSec * 0.8,
+      minSegmentSec: 0,
+      maxSpreadRatio: Infinity,
+    };
+  }
+  const fairShare = targetDurationSec / trackCount;
+  const maxTrackShare =
+    trackCount === 3
+      ? 0.52
+      : trackCount <= 6
+        ? Math.max(0.42, Math.min(0.48, Number((1.85 / trackCount).toFixed(2))))
+        : 0.6;
+  const minSegmentSec = Math.round(
+    Math.min(35, Math.max(16, fairShare * 0.32)),
+  );
+  return {
+    maxTrackShare,
+    maxSegmentSec: targetDurationSec * maxTrackShare,
+    minSegmentSec,
+    maxSpreadRatio: trackCount <= 6 ? 4.0 : Infinity,
+  };
+}
+
+/**
+ * Flexible target-duration window (±20%, minimum 10s, capped at ±3 min) so
+ * musical flow and smooth transitions win over hitting an exact stopwatch mark.
+ */
+export function computeTargetDurationToleranceSec(targetDurationSec: number): number {
+  if (!Number.isFinite(targetDurationSec) || targetDurationSec <= 0) return 10;
+  return Math.max(10, Math.min(180, targetDurationSec * 0.2));
+}
+
+/** Mirrors the deterministic render timeline: selected sections plus a proportional closing tail. */
 export function estimateArrangementDurationSec(
   plan: ArrangementPlan,
   context: SpecialistContext,
-  finalTailSec = 30,
+  finalTailSec?: number,
 ): number | null {
   if (!plan.transitions.length) return null;
+  const effectiveFinalTailSec =
+    finalTailSec ??
+    computeProportionalFinalTailSec(
+      plan.orderedTrackIds.length,
+      context.targetDurationSec,
+    );
   let duration = 0;
   for (const [index, transition] of plan.transitions.entries()) {
     if (index === 0) duration += transition.fromExitSec;
@@ -671,8 +846,8 @@ export function estimateArrangementDurationSec(
       const trackDuration = context.durationsByTrackId.get(transition.toTrackId);
       const finalEnd =
         trackDuration === undefined
-          ? transition.toEntrySec + finalTailSec
-          : Math.min(trackDuration, transition.toEntrySec + finalTailSec);
+          ? transition.toEntrySec + effectiveFinalTailSec
+          : Math.min(trackDuration, transition.toEntrySec + effectiveFinalTailSec);
       duration += finalEnd - transition.toEntrySec;
     }
     duration -= transition.duration;
@@ -802,7 +977,7 @@ export function validateArrangementContext(
   }
   if (context.targetDurationSec && context.targetDurationSec > 0) {
     const estimatedDurationSec = estimateArrangementDurationSec(plan, context);
-    const toleranceSec = Math.max(5, context.targetDurationSec * 0.1);
+    const toleranceSec = computeTargetDurationToleranceSec(context.targetDurationSec);
     if (
       estimatedDurationSec !== null &&
       Math.abs(estimatedDurationSec - context.targetDurationSec) > toleranceSec
@@ -812,21 +987,17 @@ export function validateArrangementContext(
       );
     }
 
-    // A timeline can meet its total target while still being a poor medley:
-    // for example, nearly an entire first song followed by short fragments of
-    // every remaining selection. Reject that before any FFmpeg work so the
-    // constrained arrangement repair must choose shorter source sections.
-    // Two-track medleys can legitimately give one song more room. The defect
-    // being guarded against is a three-or-more-track medley that reduces one
-    // or more selected tracks to a token fragment.
-    const maxTrackShare = plan.orderedTrackIds.length >= 3
-      ? context.targetDurationSec >= 180
-        ? 0.6
-        : 0.8
-      : null;
-    const maxSegmentSec = maxTrackShare === null
-      ? null
-      : context.targetDurationSec * maxTrackShare;
+    // Track Share Fairness Rule: prevent one song from hogging half the medley
+    // AND prevent any song (opening, middle, or closing) from getting squeezed
+    // into a tiny token sliver.
+    const shareBounds = computeTrackShareBounds(
+      plan.orderedTrackIds.length,
+      context.targetDurationSec,
+    );
+    const effectiveFinalTailSec = computeProportionalFinalTailSec(
+      plan.orderedTrackIds.length,
+      context.targetDurationSec,
+    );
     const plannedSegments = [
       {
         trackId: plan.transitions[0].fromTrackId,
@@ -834,27 +1005,59 @@ export function validateArrangementContext(
       },
       ...plan.transitions.map((transition, index) => ({
         trackId: transition.toTrackId,
-        durationSec: index === plan.transitions.length - 1
-          ? Math.min(
-              context.durationsByTrackId.get(transition.toTrackId) ?? Infinity,
-              transition.toEntrySec + 30,
-            ) - transition.toEntrySec
-          : plan.transitions[index + 1].fromExitSec - transition.toEntrySec,
+        durationSec:
+          index === plan.transitions.length - 1
+            ? Math.min(
+                context.durationsByTrackId.get(transition.toTrackId) ?? Infinity,
+                transition.toEntrySec + effectiveFinalTailSec,
+              ) - transition.toEntrySec
+            : plan.transitions[index + 1].fromExitSec - transition.toEntrySec,
       })),
     ];
-    for (const segment of plannedSegments) {
-      const segmentTrackId = segment.trackId;
-      const segmentDuration = segment.durationSec;
+    if (shareBounds !== null) {
+      for (const segment of plannedSegments) {
+        const segmentTrackId = segment.trackId;
+        const segmentDuration = segment.durationSec;
+        if (
+          Number.isFinite(segmentDuration) &&
+          segmentDuration > shareBounds.maxSegmentSec
+        ) {
+          errors.push(
+            `trackBalance: ${segmentTrackId} is planned for ${segmentDuration.toFixed(1)}s, ` +
+              `which exceeds the ${(shareBounds.maxTrackShare * 100).toFixed(0)}% per-track limit for a ${context.targetDurationSec.toFixed(1)}s medley; choose shorter sections.`,
+          );
+        }
+        const sourceDur = context.durationsByTrackId.get(segmentTrackId);
+        const effectiveMinSec =
+          sourceDur !== undefined && sourceDur > 0
+            ? Math.min(shareBounds.minSegmentSec, Math.max(12, sourceDur * 0.45))
+            : shareBounds.minSegmentSec;
+        if (
+          effectiveMinSec > 0 &&
+          Number.isFinite(segmentDuration) &&
+          segmentDuration < effectiveMinSec
+        ) {
+          errors.push(
+            `trackBalance: ${segmentTrackId} is squeezed into only ${segmentDuration.toFixed(1)}s ` +
+              `(minimum ${effectiveMinSec.toFixed(0)}s for a balanced medley); choose an earlier entry or longer section.`,
+          );
+        }
+      }
+      const finiteDurs = plannedSegments
+        .map((s) => s.durationSec)
+        .filter((d) => Number.isFinite(d) && d > 0);
       if (
-        maxTrackShare !== null &&
-        maxSegmentSec !== null &&
-        Number.isFinite(segmentDuration) &&
-        segmentDuration > maxSegmentSec
+        finiteDurs.length >= 3 &&
+        Number.isFinite(shareBounds.maxSpreadRatio)
       ) {
-        errors.push(
-          `trackBalance: ${segmentTrackId} is planned for ${segmentDuration.toFixed(1)}s, ` +
-            `which exceeds the ${(maxTrackShare * 100).toFixed(0)}% per-track limit for a ${context.targetDurationSec.toFixed(1)}s medley; choose shorter sections.`,
-        );
+        const maxSeg = Math.max(...finiteDurs);
+        const minSeg = Math.min(...finiteDurs);
+        const ratio = maxSeg / Math.max(1, minSeg);
+        if (ratio > shareBounds.maxSpreadRatio) {
+          errors.push(
+            `trackBalance: Song lengths are too lopsided (${maxSeg.toFixed(0)}s vs ${minSeg.toFixed(0)}s, ${ratio.toFixed(1)}x spread; max ${shareBounds.maxSpreadRatio.toFixed(1)}x); balance track durations more evenly.`,
+          );
+        }
       }
     }
   }

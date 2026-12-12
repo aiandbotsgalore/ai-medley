@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Clock3, ShieldCheck, Square } from "lucide-react";
+import { Check, Clock3, ShieldCheck, Square } from "lucide-react";
 import type { WorkflowPresentation } from "../utils/workflowPresentation";
 
 type ProductionWorkspaceProps = {
@@ -13,6 +13,124 @@ type ProductionWorkspaceProps = {
   onCancel: () => void;
   diagnostics: React.ReactNode;
 };
+
+const PRODUCTION_MILESTONES = [
+  {
+    id: "analyze",
+    label: "Analyze",
+    detail: "Measuring tempo, key, vocals & energy",
+  },
+  {
+    id: "plan",
+    label: "Plan & Rerank",
+    detail: "Selecting track order & transition seams",
+  },
+  {
+    id: "seams",
+    label: "Render Seams",
+    detail: "Preparing transition previews",
+  },
+  {
+    id: "mix",
+    label: "Mix Draft",
+    detail: "Rendering & verifying audio locally",
+  },
+  {
+    id: "listen",
+    label: "AI Listening",
+    detail: "Auditioning seams & whole mix",
+  },
+] as const;
+
+function deriveActiveMilestoneIndex(
+  presentation: WorkflowPresentation,
+  preAnalysisProgress?: { current: number; total: number } | null,
+  renderProgress?: {
+    percent: number;
+    remainingSecondsEstimate?: number | null;
+  } | null,
+): number {
+  const combined = `${presentation.title} ${presentation.message}`.toLowerCase();
+
+  if (preAnalysisProgress) {
+    return 0;
+  }
+
+  if (renderProgress) {
+    const pct = Math.max(0, Math.min(100, renderProgress.percent));
+    if (
+      combined.includes("polish") ||
+      combined.includes("repair") ||
+      combined.includes("correction")
+    ) {
+      return 2;
+    }
+    if (
+      pct >= 100 ||
+      (pct >= 98 &&
+        (combined.includes("listen") ||
+          combined.includes("audition") ||
+          combined.includes("quality review")))
+    ) {
+      return 4;
+    }
+    if (combined.includes("seam") || combined.includes("preview") || pct < 20) {
+      return 2;
+    }
+    return 3;
+  }
+
+  if (
+    combined.includes("polish") ||
+    combined.includes("repair") ||
+    combined.includes("correction") ||
+    combined.includes("seam") ||
+    combined.includes("preview") ||
+    combined.includes("transition clip")
+  ) {
+    return 2;
+  }
+  if (
+    combined.includes("listen") ||
+    combined.includes("audition") ||
+    combined.includes("ai review") ||
+    combined.includes("scoring") ||
+    combined.includes("finaliz") ||
+    combined.includes("final verification")
+  ) {
+    return 4;
+  }
+  if (
+    combined.includes("render") ||
+    combined.includes("mix draft") ||
+    combined.includes("mixing") ||
+    combined.includes("ffmpeg")
+  ) {
+    return 3;
+  }
+  if (
+    combined.includes("plan") ||
+    combined.includes("rerank") ||
+    combined.includes("arrang") ||
+    combined.includes("choosing")
+  ) {
+    return 1;
+  }
+  if (combined.includes("analyz") || combined.includes("measur")) {
+    return 0;
+  }
+
+  if (presentation.stageId === "verify" || presentation.stageId === "review") {
+    return 4;
+  }
+  if (presentation.stageId === "render") {
+    return 3;
+  }
+  if (presentation.stageId === "analyze") {
+    return 1;
+  }
+  return 0;
+}
 
 function formatElapsed(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -54,6 +172,13 @@ export default function ProductionWorkspace({
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [runStartedAt]);
+
+  const activeStepIndex = deriveActiveMilestoneIndex(
+    presentation,
+    preAnalysisProgress,
+    renderProgress,
+  );
+  const activeMilestone = PRODUCTION_MILESTONES[activeStepIndex];
 
   const progress = preAnalysisProgress
     ? {
@@ -103,9 +228,93 @@ export default function ProductionWorkspace({
             )}
           </div>
 
-          <div className="mt-8">
-            {progress ? (
-              <>
+          <div className="mt-8 space-y-4">
+            {/* Live 5-Step Horizontal Milestone Strip */}
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl border border-white/8 bg-black/20 p-4"
+            >
+              <ol
+                aria-label="Production milestones"
+                className="grid grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-2"
+              >
+                {PRODUCTION_MILESTONES.map((step, index) => {
+                  const isCompleted = index < activeStepIndex;
+                  const isActive = index === activeStepIndex;
+                  return (
+                    <li
+                      key={step.id}
+                      aria-current={isActive ? "step" : undefined}
+                      className="relative flex items-center gap-2.5 sm:flex-col sm:items-start sm:gap-2"
+                    >
+                      <div className="flex w-full items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold transition-colors ${
+                            isCompleted
+                              ? "border-[var(--signal-verified)]/50 bg-[var(--signal-verified)]/15 text-[var(--signal-verified)]"
+                              : isActive
+                                ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/20 text-[var(--signal-creative)] shadow-[0_0_16px_rgba(230,164,90,0.28)]"
+                                : "border-white/12 bg-white/[0.03] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {isCompleted ? (
+                            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                          ) : isActive ? (
+                            <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--signal-creative)]" />
+                          ) : (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
+                          )}
+                        </span>
+                        {index < PRODUCTION_MILESTONES.length - 1 && (
+                          <span
+                            aria-hidden="true"
+                            className={`hidden h-px flex-1 sm:block ${
+                              isCompleted
+                                ? "bg-[var(--signal-verified)]/45"
+                                : "bg-white/10"
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div
+                          className={`truncate text-xs font-semibold ${
+                            isCompleted
+                              ? "text-[var(--signal-verified)]"
+                              : isActive
+                                ? "text-[var(--text-primary)]"
+                                : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {step.label}
+                        </div>
+                        <div className="hidden text-[11px] leading-4 text-[var(--text-muted)] sm:block">
+                          {isCompleted
+                            ? "Done"
+                            : isActive
+                              ? "In progress"
+                              : "Queued"}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {!progress && (
+                <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-xs text-[var(--text-secondary)]">
+                  <span className="font-semibold text-[var(--signal-creative)]">
+                    Step {activeStepIndex + 1} of {PRODUCTION_MILESTONES.length}:
+                  </span>{" "}
+                  {activeMilestone.detail}
+                </p>
+              )}
+            </div>
+
+            {progress && (
+              <div>
                 <div className="mb-2 flex items-center justify-between gap-3 text-xs">
                   <span className="font-semibold text-[var(--text-secondary)]">
                     {progress.label}
@@ -130,17 +339,6 @@ export default function ProductionWorkspace({
                     }}
                   />
                 </div>
-              </>
-            ) : (
-              <div
-                role="status"
-                className="flex items-center gap-3 rounded-xl border border-white/8 bg-black/15 p-3 text-sm text-[var(--text-secondary)]"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[var(--signal-creative)]"
-                />
-                Waiting for the next authoritative progress update.
               </div>
             )}
           </div>

@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 AI Medley Architect is a local React/Express medley builder with deterministic
-FFmpeg rendering, atomic persistence, immutable candidates, OpenRouter audio
-review in Automatic mode, and separate Gemini/OpenRouter Manual Model support.
+FFmpeg rendering, atomic persistence, immutable candidates, Gemini Decisions
+(`gemini-decision-1`) + OpenRouter audio review in Automatic mode, and separate
+Gemini/OpenRouter Manual Model support.
 
 Use `docs/current-operations.md` as the authoritative runtime contract and `docs/api-routes.md` as the checked Express route inventory. Files under `docs/plans/` are historical records.
 
@@ -26,11 +27,13 @@ Supported Node is `>=20 <27`. Production runs bundled ESM `dist/server.js` on `1
 
 - Automatic Specialist Team v4 sends text-only steps through the configured
   provider (CheaperInference by default) and audio listening reviews through
-  OpenRouter. Gemini 3.1 Pro performs whole-mix audio review and review of up to
-  three registered transition clips after rejection (Gemini 3.8 Flash is kept
-  only as a cheaper challenger). Automatic mode never
-  calls Gemini Direct. It makes no context-brief or production/tool-execution
-  provider request; local TypeScript and FFmpeg own execution.
+  **Gemini Direct (`gemini-decision-1` Decisions API)** when `GEMINI_API_KEY` is
+  configured, with automatic fallback to OpenRouter (`google/gemini-3.1-pro-preview`,
+  with `google/gemini-3.8-flash` kept as a cheaper challenger). Whole-mix and
+  parallel transition-clip listening reviews use calibrated `noul`/`score`/`choice`
+  decisions bound strictly to server-authorized correction presets. It makes no
+  context-brief or production/tool-execution provider request; local TypeScript
+  and FFmpeg own execution.
 - Provider tool decisions expose one tool with `tool_choice: "required"` and
   strict local validation. Arrangement recovery may use strict JSON Schema plus
   Response Healing. Transport retries are bounded to one 429/503 retry.

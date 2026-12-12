@@ -283,4 +283,40 @@ await assert.rejects(
   assert.throws(() => assertAudioReachedProvider(none), /no audio reached the model/);
 }
 
+// OpenRouter approval below MEDLEY_QUALITY_THRESHOLDS floors (72 overall / 68 smoothness) is downgraded
+{
+  const lowApproved = await reviewCandidateAudioWithOpenRouter({
+    model: "google/gemini-3.1-pro-preview",
+    candidate,
+    candidateFilePath: "C:\\isolated\\candidate-001.mp3",
+    transitions,
+    mode: "whole_mix",
+    readAudio: async () => new Uint8Array([1, 2, 3]),
+    request: async () => ({
+      choices: [{
+        message: {
+          tool_calls: [{
+            function: {
+              name: "submit_audio_review",
+              arguments: JSON.stringify({
+                approved: true,
+                emotionalArc: 75,
+                transitionSmoothness: 64,
+                performerIdentity: 75,
+                overallScore: 70,
+                blockingIssues: [],
+                warnings: [],
+                corrections: [],
+              }),
+            },
+          }],
+        },
+      }],
+    }),
+  });
+  assert.equal(lowApproved.approved, false);
+  assert.ok(lowApproved.blockingIssues.some((msg) => /72/.test(msg)));
+  assert.ok(lowApproved.blockingIssues.some((msg) => /68/.test(msg)));
+}
+
 console.log("geminiAudioReview tests passed");

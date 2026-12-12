@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { listFinalizationJournals } from "./finalizationTransaction";
 import { readCandidateManifest, validateSessionId } from "./candidateStore";
+export {
+  recoverOrCleanupProbesOnStartup,
+  type StartupProbeRecoveryResult,
+} from "./probePromotionJournal";
 
 export type HistoryReconciliationStatus =
   | "available"

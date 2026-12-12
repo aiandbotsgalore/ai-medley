@@ -51,7 +51,7 @@ The server reads variables from the process environment and loads git-ignored `.
 | `CHEAPER_INFERENCE_API_KEY` | Optional server-managed credential (`ci_live_...` or `ir_live_...`) for connecting to LLMs through the CheaperInference OpenAI-compatible gateway (`https://api.cheaperinference.com/v1`) in Automatic or Manual Model mode. |
 | `OPENROUTER_LIVE_TEST_MODEL` | Test-only override used by the isolated end-to-end test. It must end in `:free`; the test discovers a currently listed free OpenRouter model that accepts audio and tool calls, then sends it only a generated test MP3. Never set this for normal app use. |
 | `OPENROUTER_LIVE_STRUCTURED_TEST_MODEL` | Optional test-only override for the strict structured-output OpenRouter contract check. It must end in `:free`; normal app runs ignore it. |
-| `GEMINI_API_KEY` | Optional server-managed credential for the explicit Manual Gemini mode only. |
+| `GEMINI_API_KEY` | Server-managed credential enabling **Gemini Direct (`gemini-decision-1` Decisions API)** for Automatic audio listening reviews (whole mix + parallel transition clips) as well as explicit Manual Gemini mode. |
 | `PORT` | Optional integer from 1–65535; defaults to `3000`. Invalid values fail startup. |
 | `AI_MEDLEY_DATA_ROOT` | Optional isolated persistence root. Defaults to the repository working directory. Its `library/` and `workdir/` children hold persistent state and session artifacts. |
 | `NODE_ENV` | `production` serves the built SPA and suppresses development stack details; other values use Vite middleware. |
@@ -102,10 +102,11 @@ The remaining constrained provider decisions use the fixed roster:
 
 | Role | Primary model |
 |---|---|
-| Arrangement and whole-mix audio review | `google/gemini-3.1-pro-preview` via OpenRouter |
-| Targeted transition-clip review after a rejection | `google/gemini-3.1-pro-preview` via OpenRouter (`google/gemini-3.8-flash` is only a cheaper challenger and is not used by default) |
+| Arrangement (text-only) | Configured provider (`CheaperInference` or `google/gemini-3.1-pro-preview` via OpenRouter) |
+| Whole-mix & parallel transition-clip audio review | `gemini-decision-1` via Gemini Direct Decisions API (`/v1beta/decisions`) when `GEMINI_API_KEY` is configured; falls back to `google/gemini-3.1-pro-preview` via OpenRouter |
+| Targeted transition-clip review after a rejection | `gemini-decision-1` via Gemini Direct Decisions API (falls back to `google/gemini-3.1-pro-preview` via OpenRouter; `google/gemini-3.8-flash` is only a cheaper challenger and is not used by default) |
 
-Listening reviews (whole mix and transition clips) always run through OpenRouter because CheaperInference cannot accept audio. The server sends a small in-memory mono 64 kbps MP3 listening copy (`src/server/reviewAudioEncoder.ts`) and never modifies the registered candidate file. A request naming any other provider is refused. Only the review model is fixed here; text-only Automatic steps follow the configured provider.
+Listening reviews (whole mix and transition clips) run through **Gemini Direct (`gemini-decision-1`)** when `GEMINI_API_KEY` is configured—scoring the complete rendered mix and every registered transition clip in parallel with zero output tokens and `choice` options locked strictly to the transition's server-authorized correction presets—or through **OpenRouter** when `GEMINI_API_KEY` is absent, when OpenRouter is explicitly requested (`provider: "openrouter"` or `:free` live test mode), or as a transparent fallback if Gemini Direct is unavailable. The server sends a small in-memory mono 64 kbps MP3 listening copy (`src/server/reviewAudioEncoder.ts`) and never modifies the registered candidate file. CheaperInference cannot accept audio and is refused for listening review. Each audio review verifies that audio tokens arrived and records provider, model, latency, attempts, and cost.
 
 The person may choose the song the medley starts with (`openingTrackId` in the design's user constraints). The server keeps it only when it names a selected track. The journey planner then starts every journey with it (and never leaves it out of an AI Best Mix pool), and arrangement validation rejects any plan whose first track differs. If no valid arrangement can start that way, the run stops with an explicit message instead of changing the choice.
 

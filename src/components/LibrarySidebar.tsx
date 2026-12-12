@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { AutomaticStrategy, ProviderId } from "./ConfigPanel";
+import { findActiveAudioBounds, type SilenceSpan } from "../server/deadAirTrimmer";
 import { moveItem } from "../utils/accessibility";
 import { getCleanTitle } from "../utils/trackTitle";
 
@@ -115,27 +116,86 @@ function TrackItem({
   selected: boolean;
   onToggleSelected: () => void;
 }) {
-  const initialDuration =
-    (file.localAnalysis as any)?.duration || null;
+  const localAnalysis = file.localAnalysis as
+    | {
+        duration?: number;
+        estimatedBpm?: number | null;
+        energyCurve?: number[];
+        silence?: SilenceSpan[];
+        silences?: SilenceSpan[];
+        localAnalysisV2?: { tonal?: { keyEstimate?: string | null } };
+      }
+    | undefined;
+  const initialDuration = localAnalysis?.duration || null;
   const bpm =
-    (file.localAnalysis as any)?.estimatedBpm ||
+    localAnalysis?.estimatedBpm ||
     (file.medleyIntelligence as any)?.localFacts?.bpm;
   const keyEstimate =
-    (file.localAnalysis as any)?.localAnalysisV2?.tonal?.keyEstimate ||
+    localAnalysis?.localAnalysisV2?.tonal?.keyEstimate ||
     (file.medleyIntelligence as any)?.localFacts?.key;
 
-  const [peaks, setPeaks] = useState<number[]>([]);
+  const cachedPeaks = useMemo(() => {
+    const curve = localAnalysis?.energyCurve;
+    if (!Array.isArray(curve) || curve.length === 0) return [];
+    const values = curve.filter(
+      (value): value is number =>
+        typeof value === "number" && Number.isFinite(value),
+    );
+    if (values.length === 0) return [];
+    const maxVal = Math.max(0.01, ...values);
+    return values.map((v) => Math.max(0.05, Math.min(1, v / maxVal)));
+  }, [localAnalysis]);
+
+  const [fetchedPeaks, setFetchedPeaks] = useState<number[]>([]);
   const [duration, setDuration] = useState<number | null>(initialDuration);
   const [metadataUnavailable, setMetadataUnavailable] = useState(false);
 
+  const peaks = cachedPeaks.length > 0 ? cachedPeaks : fetchedPeaks;
+
+  const trimBadgeLabel = useMemo(() => {
+    const effectiveDuration = duration ?? localAnalysis?.duration ?? 0;
+    if (!localAnalysis || effectiveDuration <= 6) return null;
+    const hasCurve =
+      Array.isArray(localAnalysis.energyCurve) &&
+      localAnalysis.energyCurve.length > 0;
+    const silences = localAnalysis.silence ?? localAnalysis.silences ?? null;
+    const hasSilences = Array.isArray(silences) && silences.length > 0;
+    if (!hasCurve && !hasSilences) return null;
+
+    const bounds = findActiveAudioBounds({
+      energyCurve: hasCurve ? localAnalysis.energyCurve : null,
+      silences,
+      durationSec: effectiveDuration,
+    });
+    const hasOutro = bounds.trimmedOutroSec >= 4;
+    const hasIntro = bounds.trimmedIntroSec >= 3;
+    if (hasIntro && hasOutro) {
+      return `${Math.round(bounds.trimmedIntroSec)}s intro · ${Math.round(bounds.trimmedOutroSec)}s tail trimmed`;
+    }
+    if (hasOutro) {
+      return `${Math.round(bounds.trimmedOutroSec)}s tail trimmed`;
+    }
+    if (hasIntro) {
+      return `${Math.round(bounds.trimmedIntroSec)}s intro trimmed`;
+    }
+    return null;
+  }, [localAnalysis, duration]);
+
   useEffect(() => {
-    fetch(`/api/waveform/${file.id}`)
-      .then((r) => {
-        if (!r.ok) throw new Error("Waveform unavailable");
-        return r.json();
-      })
-      .then((d) => setPeaks(d.peaks || []))
-      .catch(() => setMetadataUnavailable(true));
+    let active = true;
+    if (cachedPeaks.length === 0) {
+      fetch(`/api/waveform/${file.id}`)
+        .then((r) => {
+          if (!r.ok) throw new Error("Waveform unavailable");
+          return r.json();
+        })
+        .then((d) => {
+          if (active) setFetchedPeaks(d.peaks || []);
+        })
+        .catch(() => {
+          if (active) setMetadataUnavailable(true);
+        });
+    }
 
     if (!initialDuration) {
       fetch(`/api/audio-probe/${file.id}`)
@@ -143,10 +203,17 @@ function TrackItem({
           if (!r.ok) throw new Error("Audio details unavailable");
           return r.json();
         })
-        .then((d) => setDuration(d.duration || null))
-        .catch(() => setMetadataUnavailable(true));
+        .then((d) => {
+          if (active) setDuration(d.duration || null);
+        })
+        .catch(() => {
+          if (active) setMetadataUnavailable(true);
+        });
     }
-  }, [file.id, initialDuration]);
+    return () => {
+      active = false;
+    };
+  }, [file.id, initialDuration, cachedPeaks.length]);
 
   const formatDur = (s: number) => {
     const m = Math.floor(s / 60);
@@ -219,6 +286,14 @@ function TrackItem({
             <span className="font-mono text-[10px] text-[var(--text-muted)]">
               {(file.size / 1024 / 1024).toFixed(1)}MB
             </span>
+            {trimBadgeLabel && (
+              <span
+                className="rounded border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-200/90"
+                title="Quiet intro or outro automatically trimmed when rendering your medley (original file is untouched)"
+              >
+                {trimBadgeLabel}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -358,8 +433,10 @@ export default function LibrarySidebar({
   const filteredLibrary = useMemo(() => {
     if (!searchTerm.trim()) return library;
     const lower = searchTerm.toLowerCase();
-    return library.filter((file) =>
-      file.originalName.toLowerCase().includes(lower)
+    return library.filter(
+      (file) =>
+        file.originalName.toLowerCase().includes(lower) ||
+        getCleanTitle(file.originalName).toLowerCase().includes(lower),
     );
   }, [library, searchTerm]);
 
@@ -367,23 +444,23 @@ export default function LibrarySidebar({
     provider === "cheaper-inference"
       ? "CheaperInference"
       : provider === "gemini"
-        ? "Gemini Direct"
+        ? "Gemini"
         : "OpenRouter";
 
   return (
-    <aside className="relative flex max-h-[55vh] w-full shrink-0 flex-col border-b border-white/8 bg-[var(--surface-base)] lg:max-h-none lg:w-[400px] xl:w-[440px] lg:border-b-0 lg:border-r">
-      <div className="p-4 flex-1 overflow-y-auto custom-scrollbar pb-36">
-        <div className="flex items-center justify-between mb-3">
+    <aside className="relative flex max-h-[52vh] w-full shrink-0 flex-col border-b border-white/8 bg-[var(--surface-base)] lg:max-h-none lg:w-[390px] xl:w-[420px] lg:border-b-0 lg:border-r">
+      <div className="p-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+        <div className="flex items-center justify-between mb-3 gap-2">
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
               <FileAudio className="h-4 w-4 text-[var(--signal-creative)]" />
               Tracks for this medley
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              Select and order songs for your mix.
+              Pick the songs to include in your mix.
             </p>
           </div>
-          <span className="rounded-full border border-[var(--signal-creative)]/25 bg-[var(--signal-creative)]/8 px-2.5 py-1 text-xs font-semibold text-[var(--signal-creative)]">
+          <span className="shrink-0 rounded-full border border-[var(--signal-creative)]/25 bg-[var(--signal-creative)]/8 px-2.5 py-1 text-xs font-semibold text-[var(--signal-creative)]">
             {selectedTrackIds.length}/{library.length} {automaticStrategy === "ai-best-mix" ? "in pool" : "selected"}
           </span>
         </div>
@@ -398,13 +475,14 @@ export default function LibrarySidebar({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={`Search ${library.length} tracks...`}
-                className="w-full bg-white/[0.035] border border-white/10 rounded-xl pl-9 pr-8 py-1.5 text-xs text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--signal-creative)]/50 transition"
+                className="w-full bg-white/[0.035] border border-white/10 rounded-xl pl-9 pr-9 py-1.5 text-xs text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--signal-creative)]/50 transition"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-white"
+                  aria-label="Clear track search"
+                  className="compact-control absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-white"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -415,7 +493,7 @@ export default function LibrarySidebar({
               <button
                 type="button"
                 onClick={onSelectAll}
-                className="text-xs font-semibold text-[var(--signal-creative)] hover:text-white transition"
+                className="compact-control py-1 text-xs font-semibold text-[var(--signal-creative)] hover:text-white transition"
               >
                 {selectedTrackIds.length === library.length ? "Clear selection" : "Select all tracks"}
               </button>
@@ -498,51 +576,34 @@ export default function LibrarySidebar({
         )}
       </div>
 
-      {/* Floating Bottom Readiness Deck (Separated & elevated) */}
-      <div className="absolute inset-x-0 bottom-0 border-t border-white/8 bg-[var(--surface-panel)]/95 backdrop-blur-md p-3.5 shadow-2xl">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-xs font-semibold text-[var(--text-secondary)]">
-            Engine & Cloud Readiness
+      {/* Compact Readiness Footer (non-overlapping flex footer) */}
+      <div className="shrink-0 border-t border-white/8 bg-[var(--surface-panel)] px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+            <span className={`inline-flex items-center gap-1.5 font-medium ${engineStatus === "online" ? "text-[var(--signal-verified)]" : engineStatus === "offline" ? "text-[var(--signal-danger)]" : "text-[var(--text-muted)]"}`}>
+              <Wifi className="h-3 w-3 shrink-0" />
+              <span>Local engine: {engineStatus === "online" ? "Online" : engineStatus === "offline" ? "Offline" : "Checking…"}</span>
+            </span>
+            <button
+              type="button"
+              onClick={onOpenConfig}
+              className={`compact-control inline-flex items-center gap-1.5 font-medium hover:underline ${credentialConfigured ? "text-[var(--signal-verified)]" : "text-[var(--signal-creative)]"}`}
+              title={`Configure ${providerLabel} credentials`}
+            >
+              <KeyRound className="h-3 w-3 shrink-0" />
+              <span>{credentialConfigured ? "Credential configured" : `${providerLabel}: Setup needed`}</span>
+            </button>
           </div>
           {onOpenConfig && (
             <button
               type="button"
               onClick={onOpenConfig}
-              className="text-[11px] text-[var(--signal-creative)] hover:underline flex items-center gap-1"
+              className="compact-control shrink-0 text-[11px] text-[var(--text-secondary)] hover:text-white flex items-center gap-1"
             >
               <SlidersHorizontal className="w-3 h-3" />
               Settings
             </button>
           )}
-        </div>
-        <div className="grid grid-cols-3 gap-2 text-[11px]">
-          <div className="rounded-lg bg-black/30 border border-white/5 p-2">
-            <span className="flex items-center gap-1 text-[var(--text-muted)] text-[10px]">
-              <Wifi className="h-3 w-3" /> Local engine
-            </span>
-            <span className={`block font-semibold mt-0.5 ${engineStatus === "online" ? "text-[var(--signal-verified)]" : engineStatus === "offline" ? "text-[var(--signal-danger)]" : "text-[var(--text-muted)]"}`}>
-              {engineStatus === "online" ? "● Online" : engineStatus === "offline" ? "✕ Offline" : "Checking…"}
-            </span>
-          </div>
-
-          <div
-            onClick={onOpenConfig}
-            className="rounded-lg bg-black/30 border border-white/5 p-2 cursor-pointer hover:border-[var(--signal-creative)]/40 transition"
-          >
-            <span className="flex items-center gap-1 text-[var(--text-muted)] text-[10px]">
-              <KeyRound className="h-3 w-3" /> {providerLabel.split(" ")[0]}
-            </span>
-            <span className={`block font-semibold mt-0.5 truncate ${credentialConfigured ? "text-[var(--signal-verified)]" : "text-[var(--signal-creative)]"}`}>
-              {credentialConfigured ? "Credential configured" : "Setup needed"}
-            </span>
-          </div>
-
-          <div className="rounded-lg bg-black/30 border border-white/5 p-2">
-            <span className="block text-[var(--text-muted)] text-[10px]">Track Pool</span>
-            <span className="block font-semibold text-white mt-0.5">
-              {library.length} Loaded
-            </span>
-          </div>
         </div>
       </div>
     </aside>

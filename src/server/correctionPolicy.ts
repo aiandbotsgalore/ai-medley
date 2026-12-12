@@ -12,6 +12,10 @@ const SAFE_CORRECTION_STYLES = [
   "energy_ramp",
   "dramatic_cut",
   "reset_moment",
+  "baton_pass",
+  "pivot_note",
+  "ghost_room",
+  "tape_brake",
 ] as const;
 
 /** The server, not the provider, owns the bounded correction catalog. */
@@ -24,8 +28,14 @@ export function bindAutomaticCorrectionPolicy(plan: ArrangementPlan) {
         styleMutable: true,
         allowedStyles: [...new Set([transition.style, ...SAFE_CORRECTION_STYLES])],
         durationMutable: true,
-        minDuration: Math.max(1, Number((transition.duration - 1).toFixed(3))),
-        maxDuration: Math.min(30, Number((transition.duration + 1).toFixed(3))),
+        minDuration: Math.min(
+          transition.duration,
+          Math.max(0.25, Number((transition.duration - 1).toFixed(3))),
+        ),
+        maxDuration: Math.max(
+          transition.duration,
+          Math.min(30, Number((transition.duration + 1).toFixed(3))),
+        ),
         beatAlignMutable: false,
       },
     })),
@@ -42,12 +52,19 @@ export function getAllowedCorrectionPresets(
   const presets: Array<
     | "shorter_crossfade"
     | "longer_crossfade"
+    | "trim_dead_air"
+    | "level_match_seam"
+    | "switch_section_pair"
     | "smooth_blend"
     | "beat_aligned"
     | "energy_ramp"
     | "harmonic_blend"
     | "dramatic_cut"
     | "reset_moment"
+    | "baton_pass"
+    | "pivot_note"
+    | "ghost_room"
+    | "tape_brake"
     | "mashup_layer"
   > = [];
   if (
@@ -58,6 +75,9 @@ export function getAllowedCorrectionPresets(
     permissions?.durationMutable &&
     transition.duration + 0.5 <= (permissions.maxDuration ?? transition.duration)
   ) presets.push("longer_crossfade");
+  if (permissions?.durationMutable || permissions?.styleMutable) {
+    presets.push("trim_dead_air", "level_match_seam", "switch_section_pair");
+  }
   if (permissions?.styleMutable) {
     presets.push(
       ...(permissions.allowedStyles ?? []).filter(

@@ -62,6 +62,12 @@ a[href] {
   min-width: 44px;
 }
 
+button.compact-control,
+a[href].compact-control {
+  min-height: 0;
+  min-width: 0;
+}
+
 .custom-scrollbar {
   scrollbar-color: #394143 transparent;
   scrollbar-width: thin;

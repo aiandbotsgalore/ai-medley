@@ -13,6 +13,10 @@ const SupportedStyle = z.enum([
   "harmonic_blend",
   "dramatic_cut",
   "reset_moment",
+  "baton_pass",
+  "pivot_note",
+  "ghost_room",
+  "tape_brake",
 ]);
 
 const ManualTransition = z.strictObject({

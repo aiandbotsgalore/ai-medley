@@ -1,5 +1,6 @@
 import { planGlobalTrackJourneys } from "./medleyJourneyPlanner";
 import type { MedleyPreferenceModel } from "../types/medleyPreferences";
+import { findActiveAudioBounds } from "../server/deadAirTrimmer";
 
 export type MedleyFactName =
   | "duration"
@@ -1278,14 +1279,21 @@ export function buildTrackIntelligence(input: {
   let sectionIndex = 1;
   const rawSections: SectionCandidate[] = [];
   const minUsefulSec = Math.max(8, Math.min(18, duration / 12 || 8));
+  const activeBounds = findActiveAudioBounds({
+    energyCurve: curve,
+    silences: analysis.silence,
+    durationSec: duration,
+  });
 
   if (duration) {
+    const introStart = activeBounds.activeStartSec;
+    const outroEnd = activeBounds.activeEndSec;
     rawSections.push(
       makeSection(
         trackId,
         sectionIndex++,
-        0,
-        Math.min(duration, Math.max(12, duration * 0.12)),
+        introStart,
+        Math.min(outroEnd, Math.max(introStart + 12, duration * 0.12)),
         [
           "intro_candidate",
           avgEnergy < 0.45 ? "transition_safe_zone" : "stable_groove_section",
@@ -1298,8 +1306,8 @@ export function buildTrackIntelligence(input: {
       makeSection(
         trackId,
         sectionIndex++,
-        Math.max(0, duration - Math.max(12, duration * 0.12)),
-        duration,
+        Math.max(introStart, outroEnd - Math.max(12, duration * 0.12)),
+        outroEnd,
         ["outro_candidate", "transition_safe_zone"],
         0.65,
         ["duration", "energy_curve"],
@@ -1508,6 +1516,28 @@ export function buildTrackIntelligence(input: {
         sonicDensityProxy * 0.08 +
         beatBonus * 0.08,
     );
+    const isDeadQuietSection =
+      avgEnergy > 0.08 && e < Math.max(0.05, avgEnergy * 0.22);
+    const deadQuietPenalty = isDeadQuietSection ? 0.42 : 0;
+    const entryRatio = duration > 0 ? section.startSec / duration : 0;
+    const remainingSec = Math.max(0, duration - section.startSec);
+    // Entering past ~58-72% of a song leaves too little runway for a fair
+    // segment before exiting and causes backwards (exit < entry) deadlocks.
+    const lateEntryPenalty =
+      duration > 45
+        ? entryRatio >= 0.72 || remainingSec < 32
+          ? 0.36
+          : entryRatio >= 0.58
+            ? 0.16
+            : 0
+        : 0;
+    const runwayEntryBonus =
+      duration > 45 &&
+      section.startSec >= 8 &&
+      entryRatio <= 0.48 &&
+      remainingSec >= 45
+        ? 0.08
+        : 0;
     const entryQuality = clamp01(
       (1 - Math.abs(e - 0.65)) * 0.32 +
         showcaseEntryBonus +
@@ -1515,7 +1545,10 @@ export function buildTrackIntelligence(input: {
         boundaryBonus +
         beatBonus +
         phraseBonus +
-        instrumentalBonus,
+        instrumentalBonus +
+        runwayEntryBonus -
+        lateEntryPenalty -
+        deadQuietPenalty,
     );
     const exitQuality = clamp01(
       (1 - e) * 0.2 +
@@ -1525,8 +1558,9 @@ export function buildTrackIntelligence(input: {
         phraseBonus +
         instrumentalBonus +
         (section.endSec <= duration * 0.8 && phrase.alignment >= 0.45 ? 0.08 : 0) +
-        (section.labels.includes("low_energy_reset_section") ? 0.22 : 0) +
-        section.confidence * 0.15,
+        (section.labels.includes("low_energy_reset_section") && !isDeadQuietSection ? 0.22 : 0) +
+        section.confidence * 0.15 -
+        deadQuietPenalty,
     );
     const resetUsefulness = clamp01(
       (section.labels.includes("low_energy_reset_section") ? 0.65 : 0) +
@@ -2006,14 +2040,44 @@ export function buildTransitionMatrix(
 ): TransitionScore[] {
   const matrix: TransitionScore[] = [];
   const MAX_PAIRS_PER_TRACK_COMBO = 8;
-  const TOP_N_FOR_LOCAL_PRUNING = 5; // Phase 2: Use fast local scorer for pre-filtering
+  const TOP_N_FOR_LOCAL_PRUNING = 6; // Phase 2: Use fast local scorer for pre-filtering
 
   for (const from of tracks) {
+    const fromSectionsById = new Map(from.sections.map((s) => [s.sectionId, s]));
+    const fromDur = from.profile.durationSec;
+    const exitCands = from.rankedExitCandidates.slice(0, 5);
+    const bestSecondHalfExit = from.rankedExitCandidates.find((cand) => {
+      const sec = fromSectionsById.get(cand.sectionId);
+      return sec && fromDur > 45 && sec.endSec >= fromDur * 0.55;
+    });
+    if (
+      bestSecondHalfExit &&
+      !exitCands.some((c) => c.sectionId === bestSecondHalfExit.sectionId)
+    ) {
+      exitCands.push(bestSecondHalfExit);
+    }
+
     for (const to of tracks) {
       if (from.profile.trackId === to.profile.trackId) continue;
 
-      const exitCands = from.rankedExitCandidates.slice(0, 5);
+      const toSectionsById = new Map(to.sections.map((s) => [s.sectionId, s]));
+      const toDur = to.profile.durationSec;
       const entryCands = to.rankedEntryCandidates.slice(0, 5);
+      const bestFirstHalfEntry = to.rankedEntryCandidates.find((cand) => {
+        const sec = toSectionsById.get(cand.sectionId);
+        return (
+          sec &&
+          toDur > 45 &&
+          sec.startSec <= toDur * 0.52 &&
+          toDur - sec.startSec >= 35
+        );
+      });
+      if (
+        bestFirstHalfEntry &&
+        !entryCands.some((c) => c.sectionId === bestFirstHalfEntry.sectionId)
+      ) {
+        entryCands.push(bestFirstHalfEntry);
+      }
 
       // === Phase 2: Top-N pre-filtering using fast local scorer ===
       const scoredCandidates: Array<{
@@ -2040,10 +2104,37 @@ export function buildTransitionMatrix(
         }
       }
 
-      // Keep only top N by local score (Phase 2 filtering)
-      const topCandidates = scoredCandidates
-        .sort((a, b) => b.localScore - a.localScore)
-        .slice(0, TOP_N_FOR_LOCAL_PRUNING);
+      // Keep top N by local score, ensuring at least one balanced-runway pair
+      // (first-half entry + non-early exit) survives pruning for duration & fairness.
+      const sortedScored = scoredCandidates.sort(
+        (a, b) => b.localScore - a.localScore,
+      );
+      const topCandidates = sortedScored.slice(0, TOP_N_FOR_LOCAL_PRUNING);
+      const hasBalancedRunway = topCandidates.some((cand) => {
+        const toSec = toSectionsById.get(cand.toScore.sectionId);
+        const fromSec = fromSectionsById.get(cand.fromScore.sectionId);
+        return (
+          toSec &&
+          fromSec &&
+          (toDur <= 45 || (toSec.startSec <= toDur * 0.55 && toDur - toSec.startSec >= 35)) &&
+          (fromDur <= 45 || fromSec.endSec >= fromDur * 0.45)
+        );
+      });
+      if (!hasBalancedRunway) {
+        const bestBalanced = sortedScored.find((cand) => {
+          const toSec = toSectionsById.get(cand.toScore.sectionId);
+          const fromSec = fromSectionsById.get(cand.fromScore.sectionId);
+          return (
+            toSec &&
+            fromSec &&
+            (toDur <= 45 || (toSec.startSec <= toDur * 0.55 && toDur - toSec.startSec >= 35)) &&
+            (fromDur <= 45 || fromSec.endSec >= fromDur * 0.45)
+          );
+        });
+        if (bestBalanced) {
+          topCandidates.push(bestBalanced);
+        }
+      }
 
       const pairResults: Array<{ ts: TransitionScore; rawScore: number }> = [];
 
@@ -2349,77 +2440,167 @@ function transitionSelectionIdentity(transition: TransitionScore) {
 /**
  * Keep the provider payload bounded without cutting selected tracks out of the
  * transition graph. A global score-only slice can spend the entire budget on
- * a few especially compatible songs, making a complete arrangement
- * impossible even though the full local matrix contains one.
+ * a few especially compatible songs, making a complete arrangement or an
+ * arbitrary user drag-and-drop order impossible even though the full local
+ * matrix contains valid transitions for every directed pair.
  */
 export function selectTransitionMatrixSummary(
   matrix: TransitionScore[],
   strategies: MedleyOrderStrategy[],
   trackIds: string[],
   limit: number,
+  openingTrackId?: string,
 ): TransitionScore[] {
   const boundedLimit = Math.max(0, Math.floor(limit));
   if (!boundedLimit) return [];
-  const required = new Set(trackIds);
-  const completeOrder = strategies
-    .map((strategy) => strategy.orderedTracks.map((track) => track.trackId))
-    .find(
-      (order) =>
-        order.length === required.size &&
-        new Set(order).size === required.size &&
-        order.every((trackId) => required.has(trackId)) &&
-        order.slice(1).every((toTrackId, index) =>
-          matrix.some(
-            (candidate) =>
-              candidate.fromTrackId === order[index] &&
-              candidate.toTrackId === toTrackId,
-          ),
-        ),
-    );
-  if (!completeOrder) return matrix.slice(0, boundedLimit);
 
-  const edgeCount = Math.max(1, completeOrder.length - 1);
-  const candidatesPerEdge = Math.max(1, Math.floor(boundedLimit / edgeCount));
+  const bestByDirectedPair = new Map<string, TransitionScore>();
+  for (const candidate of matrix) {
+    const pairKey = `${candidate.fromTrackId}\u0000${candidate.toTrackId}`;
+    const existing = bestByDirectedPair.get(pairKey);
+    if (!existing || candidate.score > existing.score) {
+      bestByDirectedPair.set(pairKey, candidate);
+    }
+  }
+  const directedPairCount = bestByDirectedPair.size;
+  const guaranteeAllPairs =
+    trackIds.length <= 10 &&
+    directedPairCount > 0 &&
+    (directedPairCount <= boundedLimit || boundedLimit >= 24);
+  // Reserve headroom above directedPairCount so 6-10 track medleys never starve
+  // the early-entry / late-exit diversity pass down to 1 candidate per pair.
+  const diversityReserve =
+    guaranteeAllPairs && boundedLimit >= 24
+      ? Math.min(28, Math.max(10, (trackIds.length - 1) * 3))
+      : 0;
+  const effectiveLimit = guaranteeAllPairs
+    ? Math.max(boundedLimit, directedPairCount + diversityReserve)
+    : boundedLimit;
+
   const selected: TransitionScore[] = [];
   const seen = new Set<string>();
   const add = (candidate: TransitionScore | undefined) => {
-    if (!candidate || selected.length >= boundedLimit) return;
+    if (!candidate || selected.length >= effectiveLimit) return;
     const identity = transitionSelectionIdentity(candidate);
     if (seen.has(identity)) return;
     seen.add(identity);
     selected.push(candidate);
   };
 
-  for (let index = 0; index < completeOrder.length - 1; index++) {
-    const fromTrackId = completeOrder[index];
-    const toTrackId = completeOrder[index + 1];
-    const pair = matrix.filter(
-      (candidate) =>
-        candidate.fromTrackId === fromTrackId &&
-        candidate.toTrackId === toTrackId,
+  if (guaranteeAllPairs) {
+    const guaranteedPairs = [...bestByDirectedPair.values()].sort(
+      (a, b) => b.score - a.score,
     );
-    const byScore = pair.slice().sort((a, b) => b.score - a.score);
-    const byEarlyExit = pair.slice().sort((a, b) => a.fromExitSec - b.fromExitSec);
-    const byLateExit = pair.slice().sort((a, b) => b.fromExitSec - a.fromExitSec);
-    const byEarlyEntry = pair.slice().sort((a, b) => a.toEntrySec - b.toEntrySec);
-    const byLateEntry = pair.slice().sort((a, b) => b.toEntrySec - a.toEntrySec);
-    const diverse = [
-      byScore[0],
-      byEarlyExit[0],
-      byLateExit[0],
-      byEarlyEntry[0],
-      byLateEntry[0],
-      ...byScore,
-    ].filter((candidate): candidate is TransitionScore => Boolean(candidate));
-    let addedForEdge = 0;
-    for (const candidate of diverse) {
-      const before = selected.length;
-      add(candidate);
-      if (selected.length > before) addedForEdge++;
-      if (addedForEdge >= candidatesPerEdge) break;
+    for (const candidate of guaranteedPairs) add(candidate);
+  }
+
+  const required = new Set(trackIds);
+  const validOpeningId =
+    typeof openingTrackId === "string" && required.has(openingTrackId)
+      ? openingTrackId
+      : null;
+  const strategyOrders = strategies.map((strategy) =>
+    strategy.orderedTracks.map((track) => track.trackId),
+  );
+  const isCompleteConnectedOrder = (order: string[]) =>
+    order.length === required.size &&
+    new Set(order).size === required.size &&
+    order.every((trackId) => required.has(trackId)) &&
+    order.slice(1).every((toTrackId, index) =>
+      matrix.some(
+        (candidate) =>
+          candidate.fromTrackId === order[index] &&
+          candidate.toTrackId === toTrackId,
+      ),
+    );
+
+  // When the user explicitly chose an opening track, guarantee a complete
+  // connected path starting at that exact opening track (even for 11-25+ track
+  // libraries where guaranteeAllPairs is disabled) so arrangement planning
+  // always has valid full-path transitions starting with their opener.
+  let completeOrder = validOpeningId
+    ? strategyOrders.find(
+        (order) => order[0] === validOpeningId && isCompleteConnectedOrder(order),
+      )
+    : undefined;
+
+  if (validOpeningId && !completeOrder) {
+    const greedyOrder = [validOpeningId];
+    const remaining = new Set(trackIds.filter((id) => id !== validOpeningId));
+    while (remaining.size > 0) {
+      const current = greedyOrder[greedyOrder.length - 1];
+      let bestNext: string | null = null;
+      let bestScore = -1;
+      for (const nextId of remaining) {
+        const edge = bestByDirectedPair.get(`${current}\u0000${nextId}`);
+        if (edge && edge.score > bestScore) {
+          bestScore = edge.score;
+          bestNext = nextId;
+        }
+      }
+      if (!bestNext) break;
+      greedyOrder.push(bestNext);
+      remaining.delete(bestNext);
+    }
+    if (isCompleteConnectedOrder(greedyOrder)) {
+      completeOrder = greedyOrder;
     }
   }
-  for (const candidate of matrix) add(candidate);
+
+  if (!completeOrder) {
+    completeOrder = strategyOrders.find(isCompleteConnectedOrder);
+  }
+
+  if (completeOrder && selected.length < effectiveLimit) {
+    const edgeCount = Math.max(1, completeOrder.length - 1);
+    const remainingBudget = effectiveLimit - selected.length;
+    const candidatesPerEdge = Math.max(
+      1,
+      Math.floor(remainingBudget / edgeCount),
+    );
+
+    for (let index = 0; index < completeOrder.length - 1; index++) {
+      const fromTrackId = completeOrder[index];
+      const toTrackId = completeOrder[index + 1];
+      const pair = matrix.filter(
+        (candidate) =>
+          candidate.fromTrackId === fromTrackId &&
+          candidate.toTrackId === toTrackId,
+      );
+      const byScore = pair.slice().sort((a, b) => b.score - a.score);
+      const byEarlyExit = pair
+        .slice()
+        .sort((a, b) => a.fromExitSec - b.fromExitSec);
+      const byLateExit = pair
+        .slice()
+        .sort((a, b) => b.fromExitSec - a.fromExitSec);
+      const byEarlyEntry = pair
+        .slice()
+        .sort((a, b) => a.toEntrySec - b.toEntrySec);
+      const byLateEntry = pair
+        .slice()
+        .sort((a, b) => b.toEntrySec - a.toEntrySec);
+      const diverse = [
+        byScore[0],
+        byEarlyExit[0],
+        byLateExit[0],
+        byEarlyEntry[0],
+        byLateEntry[0],
+        ...byScore,
+      ].filter((candidate): candidate is TransitionScore => Boolean(candidate));
+      let addedForEdge = 0;
+      for (const candidate of diverse) {
+        const before = selected.length;
+        add(candidate);
+        if (selected.length > before) addedForEdge++;
+        if (addedForEdge >= candidatesPerEdge) break;
+      }
+    }
+  }
+
+  for (const candidate of matrix.slice().sort((a, b) => b.score - a.score)) {
+    add(candidate);
+  }
   return selected.sort((a, b) => b.score - a.score);
 }
 
@@ -2545,6 +2726,9 @@ export function buildMedleyDesignPayload(input: {
       strategies,
       input.tracks.map((track) => track.profile.trackId),
       input.maxTransitions ?? 24,
+      typeof input.userConstraints?.openingTrackId === "string"
+        ? input.userConstraints.openingTrackId
+        : undefined,
     ),
     recommendedStrategies: strategies,
     recommendedGlobalIntros: introCandidates,

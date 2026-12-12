@@ -245,12 +245,42 @@ const aiRecommended = buildCandidateReviewProjection({
   state,
   manifest: {
     ...manifest,
-    candidates: [{ ...manifest.candidates[0], reviewStatus: "approved" }],
+    candidates: [{
+      ...manifest.candidates[0],
+      reviewStatus: "approved",
+      deadAirZones: [
+        { startSec: 12, endSec: 14.7, durationSec: 2.7 },
+        { startSec: 50, endSec: 53.5, durationSec: 3.5 },
+      ],
+      autoRepairSummary: {
+        qualityOutcome: "verified_clean",
+        verificationCoverage: "ai_and_pcm",
+        passesRun: 1,
+        maxPasses: 4,
+        repairedCount: 1,
+        repairedSeams: [
+          {
+            transitionId: "transition-1",
+            strategyApplied: "level_match_seam",
+            sqiBefore: 48,
+            sqiAfter: 82,
+          },
+        ],
+        unresolvedSeams: [],
+        macroEscalated: false,
+        postRenderVerified: true,
+      },
+    }],
     musicalReviews: [{ ...manifest.musicalReviews[0], approved: true, blockingIssues: [] }],
   },
   journal: null,
 });
 assert.equal(aiRecommended.candidates[0].recommended, true);
+assert.equal(aiRecommended.candidates[0].qualityOutcome, "verified_clean");
+assert.equal(aiRecommended.candidates[0].verificationCoverage, "ai_and_pcm");
+assert.equal(aiRecommended.candidates[0].autoRepairSummary?.repairedCount, 1);
+assert.equal(aiRecommended.candidates[0].deadAirZones?.length, 2);
+assert.equal(aiRecommended.candidates[0].blockingDeadAirCount, 1);
 assert.equal(
   aiRecommended.candidates[0].actions.includes("approve_candidate"),
   true,

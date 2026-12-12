@@ -6,6 +6,7 @@ import {
 } from "../constants/provider";
 import type { LibraryFile } from "./LibrarySidebar";
 import type { MedleyPreferenceModel } from "../types/medleyPreferences";
+import { getCleanTitle } from "../utils/trackTitle";
 
 interface ConfigPanelProps {
   config: MedleyConfig;
@@ -47,9 +48,9 @@ export const CHEAPER_INFERENCE_TIER_PRESETS: Record<
 > = {
   "best-overall": {
     id: "best-overall",
-    label: "#1 Best Overall",
+    label: "Balanced",
     badge: "Recommended",
-    desc: "Optimal balance of strict JSON reliability, musical curation, and cost",
+    desc: "Best mix of arrangement reliability, musical taste, and speed",
     models: {
       arrangement: "gpt-5.4",
       aiBestMix: "claude-sonnet-5.5",
@@ -60,9 +61,9 @@ export const CHEAPER_INFERENCE_TIER_PRESETS: Record<
   },
   "fast-budget": {
     id: "fast-budget",
-    label: "Best Fast / Budget",
-    badge: "Up to 60% Off",
-    desc: "Fastest response times and deepest per-token discounts across all 5 tasks",
+    label: "Fast / Budget",
+    badge: "Lower cost",
+    desc: "Fastest responses and lowest API cost across tasks",
     models: {
       arrangement: "gpt-5.6-luna",
       aiBestMix: "deepseek-v4-pro-0813",
@@ -73,9 +74,9 @@ export const CHEAPER_INFERENCE_TIER_PRESETS: Record<
   },
   "heavy-frontier": {
     id: "heavy-frontier",
-    label: "Best Heavy-Duty / Frontier",
-    badge: "Max Intelligence",
-    desc: "Flagship frontier models for large track pools and intricate transitions",
+    label: "Frontier",
+    badge: "Max detail",
+    desc: "Highest-capacity models for large libraries and complex transitions",
     models: {
       arrangement: "gpt-6.1-sol",
       aiBestMix: "claude-opus-5.5",
@@ -93,28 +94,28 @@ export const CHEAPER_INFERENCE_TASK_DEFINITIONS: ReadonlyArray<{
 }> = [
   {
     key: "arrangement",
-    label: "1. Arrangement (All Selected)",
-    desc: "Selects optimal track order & transitions via set_design_plan",
+    label: "1. Track ordering & transitions",
+    desc: "Chooses track order and transition points for all selected songs",
   },
   {
     key: "aiBestMix",
-    label: "2. AI Best Mix Pool Curation",
-    desc: "Judges BPM, key, and energy to curate the strongest subset via select_ai_best_mix",
+    label: "2. Best-mix song picker",
+    desc: "Selects the strongest matching subset when using AI Best Mix",
   },
   {
     key: "comparison",
-    label: "3. Distinct Draft 2 & 3 Comparison Builder",
-    desc: "Builds materially different alternate journeys clearing local distance thresholds",
+    label: "3. Alternate draft builder",
+    desc: "Creates distinct alternate versions for Draft 2 and Draft 3",
   },
   {
     key: "qualityReview",
-    label: "4. Draft Quality & Transition Review (not used)",
-    desc: "Not used: listening reviews need audio, which CheaperInference cannot accept, so they always run on OpenRouter (Gemini 3.1 Pro for the whole mix, Gemini 3.8 Flash for clips)",
+    label: "4. Audio review (Gemini Decisions / OpenRouter)",
+    desc: "Uses Gemini Decisions (gemini-decision-1) when GEMINI_API_KEY is set, with OpenRouter fallback",
   },
   {
     key: "manual",
-    label: "5. Manual Mode Multi-Turn DJ Loop",
-    desc: "Interactive multi-step tool loop (analyze_audio → apply_transition → render_final)",
+    label: "5. Manual DJ mode",
+    desc: "Interactive tool-assisted mixing in Manual mode",
   },
 ];
 
@@ -159,6 +160,8 @@ export interface MedleyConfig {
   temperature: number;
   targetDuration: number; // minutes
   crossfadeDuration: number; // seconds
+  magicTransitions?: boolean;
+  callbackFinale?: boolean;
   customInstructions: string;
   manualCapabilityMode: "contained" | "expert";
 }
@@ -187,6 +190,8 @@ export const DEFAULT_CONFIG: MedleyConfig = {
   temperature: 0.1,
   targetDuration: 10,
   crossfadeDuration: 5,
+  magicTransitions: true,
+  callbackFinale: true,
   customInstructions: "",
   manualCapabilityMode: "contained",
 };
@@ -205,7 +210,7 @@ const STYLES = [
   {
     id: "mashup",
     label: "Mashup",
-    desc: "Layer multiple songs simultaneously",
+    desc: "Fast energy cuts and high-tempo transitions",
   },
   {
     id: "acoustic",
@@ -498,6 +503,10 @@ export default function ConfigPanel({
     "idle" | "checking" | "available" | "error"
   >("idle");
   const [preflightMessage, setPreflightMessage] = useState("");
+  const [decisionsPreflightState, setDecisionsPreflightState] = useState<
+    "idle" | "checking" | "available" | "error"
+  >("idle");
+  const [decisionsPreflightMessage, setDecisionsPreflightMessage] = useState("");
   const [liveCiModels, setLiveCiModels] = useState<
     Array<{ id: string; label: string }>
   >([]);
@@ -876,6 +885,31 @@ export default function ConfigPanel({
     }
   };
 
+  const testGeminiDecisionsConnection = async () => {
+    setDecisionsPreflightState("checking");
+    setDecisionsPreflightMessage("");
+    try {
+      const response = await fetch("/api/provider/gemini-decisions/preflight", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Gemini Decisions check failed");
+      }
+      setDecisionsPreflightState("available");
+      setDecisionsPreflightMessage(
+        `Ready: ${data.model} responded in ${data.latencyMs} ms (${data.outputTokens ?? 0} output tokens).`,
+      );
+    } catch (error: any) {
+      setDecisionsPreflightState("error");
+      setDecisionsPreflightMessage(
+        error.message || "Gemini Decisions check failed",
+      );
+    }
+  };
+
   const resetTasteLearning = async () => {
     if (
       !window.confirm(
@@ -987,53 +1021,77 @@ export default function ConfigPanel({
               {activeCloudProvider === "cheaper-inference"
                 ? "CheaperInference"
                 : "OpenRouter"}{" "}
-              chooses among locally measured arrangements and reviews only
-              rendered draft audio.
+              plans track transitions, while{" "}
+              {local.geminiApiKey === SERVER_MANAGED_API_KEY
+                ? "Gemini Decisions (gemini-decision-1)"
+                : "OpenRouter"}{" "}
+              listens to rendered drafts and transition clips.
             </p>
-            <button
-              type="button"
-              onClick={() => update({ modelMode: "manual" })}
-              className="mt-3 min-h-11 rounded-lg border border-white/15 px-3 text-xs font-semibold text-[var(--text-secondary)] hover:border-white/30 hover:text-white"
-            >
-              Switch to Manual Model mode
-            </button>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={testGeminiDecisionsConnection}
+                disabled={decisionsPreflightState === "checking"}
+                className="min-h-11 rounded-lg border border-[var(--signal-verified)]/35 bg-[var(--signal-verified)]/5 px-3 text-xs font-semibold text-[var(--signal-verified)] hover:border-[var(--signal-verified)]/70 hover:text-white disabled:opacity-50"
+              >
+                {decisionsPreflightState === "checking"
+                  ? "Checking Gemini Decisions…"
+                  : "Test Gemini Decisions"}
+              </button>
+              <button
+                type="button"
+                onClick={() => update({ modelMode: "manual" })}
+                className="min-h-11 rounded-lg border border-white/15 px-3 text-xs font-semibold text-[var(--text-secondary)] hover:border-white/30 hover:text-white"
+              >
+                Switch to Manual Model mode
+              </button>
+            </div>
+            {decisionsPreflightMessage && (
+              <p
+                role="status"
+                aria-live="polite"
+                className={`mt-2 text-xs ${decisionsPreflightState === "error" ? "text-red-300" : "text-emerald-300"}`}
+              >
+                {decisionsPreflightMessage}
+              </p>
+            )}
           </div>
         )}
 
         {local.modelMode === "automatic" && (
           <section className="mb-5" aria-labelledby="automatic-workflow-heading">
             <div id="automatic-workflow-heading" className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
-              Automatic workflow
+              Track selection mode
             </div>
-            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Automatic workflow">
+            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Track selection mode">
               <button
                 type="button"
                 role="radio"
                 aria-checked={local.automaticStrategy === "all-selected"}
                 onClick={() => update({ automaticStrategy: "all-selected" })}
-                className={`min-h-[112px] rounded-xl border p-4 text-left transition ${local.automaticStrategy === "all-selected" ? "border-[var(--signal-verified)]/70 bg-[var(--signal-verified)]/[0.07] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
+                className={`min-h-[104px] rounded-xl border p-4 text-left transition ${local.automaticStrategy === "all-selected" ? "border-[var(--signal-verified)]/70 bg-[var(--signal-verified)]/[0.07] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
               >
                 <ListMusic className="h-5 w-5 text-[var(--signal-verified)]" />
-                <span className="mt-3 block text-sm font-semibold">Automatic</span>
-                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Uses every track you select and finds the safest complete arrangement.</span>
+                <span className="mt-2.5 block text-sm font-semibold">Use all selected tracks</span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Includes every checked song in the medley and finds the best order.</span>
               </button>
               <button
                 type="button"
                 role="radio"
                 aria-checked={local.automaticStrategy === "ai-best-mix"}
                 onClick={() => update({ automaticStrategy: "ai-best-mix" })}
-                className={`relative min-h-[112px] overflow-hidden rounded-xl border p-4 text-left transition ${local.automaticStrategy === "ai-best-mix" ? "border-[var(--signal-creative)]/75 bg-[var(--signal-creative)]/[0.08] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
+                className={`relative min-h-[104px] overflow-hidden rounded-xl border p-4 text-left transition ${local.automaticStrategy === "ai-best-mix" ? "border-[var(--signal-creative)]/75 bg-[var(--signal-creative)]/[0.08] text-white" : "border-white/10 bg-[var(--surface-base)] text-[var(--text-secondary)] hover:border-white/25"}`}
               >
                 <span aria-hidden="true" className="absolute right-0 top-0 h-14 w-24 bg-[radial-gradient(circle_at_top_right,rgba(247,185,85,0.2),transparent_65%)]" />
                 <Sparkles className="h-5 w-5 text-[var(--signal-creative)]" />
-                <span className="mt-3 block text-sm font-semibold">AI Best Mix</span>
-                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Treats your selection as a pool, chooses the strongest musical subset, and aims for three distinct drafts.</span>
+                <span className="mt-2.5 block text-sm font-semibold">AI Best Mix</span>
+                <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">Picks the strongest subset from your selected tracks and builds up to 3 distinct drafts.</span>
               </button>
             </div>
 
             {selectedTracks.length > 1 && (
               <label className="mt-3 block text-xs text-[var(--text-secondary)]">
-                Start the medley with
+                Opening track
                 <select
                   aria-label="Song to start the medley with"
                   value={
@@ -1046,11 +1104,11 @@ export default function ConfigPanel({
                 >
                   <option value="">Let the app decide (recommended)</option>
                   {selectedTracks.map((track) => (
-                    <option key={track.id} value={track.id}>{track.originalName}</option>
+                    <option key={track.id} value={track.id}>{getCleanTitle(track.originalName)}</option>
                   ))}
                 </select>
                 <span className="mt-1 block text-[11px] leading-4 text-[var(--text-muted)]">
-                  Every draft will open with this song. If the app can't build a good medley that way, it will tell you instead of changing your choice.
+                  Optional: lock which song opens the medley.
                 </span>
               </label>
             )}
@@ -1058,7 +1116,7 @@ export default function ConfigPanel({
             {local.automaticStrategy === "ai-best-mix" && (
               <div className="mt-3 rounded-xl border border-[var(--signal-creative)]/20 bg-[var(--signal-creative)]/[0.035] p-4">
                 <p className="text-xs leading-5 text-[var(--text-secondary)]">
-                  Unchecked library tracks are excluded. For selected tracks, tell the curator what it may leave out.
+                  Set how many songs to include and mark any tracks you want prioritized.
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-3">
                   <label className="text-xs text-[var(--text-secondary)]">
@@ -1087,8 +1145,8 @@ export default function ConfigPanel({
                 {selectedTracks.length > 0 && (
                   <div className="mt-4 space-y-2" aria-label="AI Best Mix track priorities">
                     {selectedTracks.map((track) => (
-                      <label key={track.id} className="grid min-h-11 grid-cols-[1fr_108px] items-center gap-3 rounded-lg border border-white/[0.07] bg-black/20 px-3">
-                        <span className="truncate text-xs text-[var(--text-secondary)]" title={track.originalName}>{track.originalName}</span>
+                      <label key={track.id} className="grid min-h-11 grid-cols-[1fr_116px] items-center gap-3 rounded-lg border border-white/[0.07] bg-black/20 px-3">
+                        <span className="truncate text-xs text-[var(--text-secondary)]" title={track.originalName}>{getCleanTitle(track.originalName)}</span>
                         <select
                           aria-label={`${track.originalName} priority`}
                           value={local.aiBestMixTrackPriorities[track.id] ?? "optional"}
@@ -1246,15 +1304,14 @@ export default function ConfigPanel({
             }
             className="w-full min-h-11 bg-[var(--surface-base)] border border-white/20 rounded-lg px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none"
           />
-          <div className="mt-1 text-xs text-[var(--text-muted)]">
-            API keys are kept in memory for this run and are not saved to browser storage.
+          <div className="mt-1.5 text-xs text-[var(--text-muted)]">
             {(activeCloudProvider === "cheaper-inference"
               ? local.cheaperInferenceApiKey
               : activeCloudProvider === "openrouter"
                 ? local.openrouterApiKey
                 : local.geminiApiKey) === SERVER_MANAGED_API_KEY
-              ? " A server-managed credential is available."
-              : ""}
+              ? "A key is saved on this computer. Paste a new one above only if you want to replace it."
+              : "Paste your API key and save it on this computer, or leave unsaved for this run only."}
           </div>
           {(activeCloudProvider === "openrouter" ||
             activeCloudProvider === "cheaper-inference") && (
@@ -1318,25 +1375,16 @@ export default function ConfigPanel({
         </div>
 
         {(local.modelMode === "automatic" || activeCloudProvider === "cheaper-inference") && (
-          <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
+          <div className="mb-5 border border-white/10 bg-[#0A0A0A] rounded-xl p-4">
             <div className="text-sm font-semibold text-[var(--text-primary)]">
               {local.modelMode === "automatic"
-                ? "Arrangement & Specialist Models"
-                : "CheaperInference Task Model Presets"}
+                ? "AI Arrangement Service"
+                : "CheaperInference Model Presets"}
             </div>
             <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
-              {local.modelMode === "automatic" ? (
-                <>
-                  Automatic sends constrained arrangement and rendered-draft review
-                  requests through{" "}
-                  {activeCloudProvider === "cheaper-inference"
-                    ? "CheaperInference (api.cheaperinference.com/v1)"
-                    : "OpenRouter"}
-                  . Rendering and source analysis remain local.
-                </>
-              ) : (
-                "Auto-select a recommended CheaperInference tier preset across all 5 app tasks, or customize any task individually."
-              )}
+              Audio analysis and rendering always run locally on your machine.{" "}
+              {activeCloudProvider === "cheaper-inference" ? "CheaperInference" : "OpenRouter"}{" "}
+              plans track transitions.
             </p>
             {local.modelMode === "automatic" && (
               <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Automatic cloud gateway">
@@ -1353,7 +1401,7 @@ export default function ConfigPanel({
                   }
                   className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${activeCloudProvider === "openrouter" ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
                 >
-                  OpenRouter Gateway
+                  OpenRouter
                 </button>
                 <button
                   type="button"
@@ -1369,36 +1417,22 @@ export default function ConfigPanel({
                   }
                   className={`min-h-11 rounded-lg border px-3 text-left text-xs font-semibold transition-colors ${activeCloudProvider === "cheaper-inference" ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5 text-[var(--signal-creative)]" : "border-white/15 text-[var(--text-secondary)] hover:border-white/30"}`}
                 >
-                  CheaperInference (80% Off)
+                  CheaperInference
                 </button>
               </div>
             )}
             {activeCloudProvider === "cheaper-inference" ? (
-              <div className="mt-4 space-y-4">
+              <div className="mt-4 space-y-3">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      Auto-Select Model Tier Preset
+                      Quality & Speed Preset
                     </span>
-                    <div className="flex items-center gap-3">
-                      {currentCheaperInferenceTier === "custom" && (
-                        <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                          Custom Per-Task Mix
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={loadLiveCheaperInferenceModels}
-                        disabled={ciCatalogState === "loading"}
-                        className="text-[11px] text-[var(--signal-creative)] hover:underline disabled:opacity-50"
-                      >
-                        {ciCatalogState === "loading"
-                          ? "Loading catalog…"
-                          : ciCatalogState === "loaded"
-                            ? `Live catalog (${liveCiModels.length})`
-                            : "Load live /v1/models catalog"}
-                      </button>
-                    </div>
+                    {currentCheaperInferenceTier === "custom" && (
+                      <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                        Custom routing
+                      </span>
+                    )}
                   </div>
                   <div
                     className="grid grid-cols-1 sm:grid-cols-3 gap-2"
@@ -1451,17 +1485,29 @@ export default function ConfigPanel({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-white/10 bg-black/25 p-3 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-semibold text-[var(--text-primary)]">
-                      Per-Task Model Assignment (Editable)
-                    </div>
-                    <span className="text-[10px] text-[var(--text-muted)]">
-                      Choose from dropdown or type any custom model ID
-                    </span>
-                  </div>
-                  <div className="space-y-2.5">
-                    {CHEAPER_INFERENCE_TASK_DEFINITIONS.map((task) => {
+                <details className="rounded-xl border border-white/10 bg-black/25 p-3">
+                  <summary className="flex min-h-10 cursor-pointer items-center justify-between text-xs font-semibold text-[var(--text-secondary)] hover:text-white">
+                    <span>Advanced: Customize models per task</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void loadLiveCheaperInferenceModels();
+                      }}
+                      disabled={ciCatalogState === "loading"}
+                      className="compact-control text-[11px] font-medium text-[var(--signal-creative)] hover:underline disabled:opacity-50"
+                    >
+                      {ciCatalogState === "loading"
+                        ? "Loading list…"
+                        : ciCatalogState === "loaded"
+                          ? `Live list (${liveCiModels.length})`
+                          : "Refresh live model list"}
+                    </button>
+                  </summary>
+                  <div className="mt-3 space-y-2.5">
+                    {CHEAPER_INFERENCE_TASK_DEFINITIONS.filter(
+                      (task) => task.key !== "qualityReview",
+                    ).map((task) => {
                       const selectedTaskModel =
                         currentCheaperInferenceTaskModels[task.key];
                       const hasMatchingOption = mergedCheaperInferenceModels.some(
@@ -1530,7 +1576,7 @@ export default function ConfigPanel({
                       );
                     })}
                   </div>
-                </div>
+                </details>
               </div>
             ) : (
               <>
@@ -1552,24 +1598,13 @@ export default function ConfigPanel({
           </div>
         )}
 
-        <div className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3">
-          <div className="text-xs font-semibold text-[var(--text-secondary)]">
-            Audio analysis
-          </div>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            {local.audioAnalysisMode === "local"
-              ? "Local-only analysis is on. Your music stays on this computer."
-              : "Your advanced audio-analysis preference is active."}
-          </p>
-        </div>
-
-        {/* Style Presets */}
+        {/* Style Presets (all 5 together) */}
         <div className="mb-5">
           <div className="block text-xs text-[var(--text-secondary)] mb-2 font-semibold">
             Medley Style
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="group" aria-label="Medley style">
-            {PRIMARY_STYLES.map((s) => (
+            {STYLES.map((s) => (
               <button
                 key={s.id}
                 type="button"
@@ -1579,7 +1614,7 @@ export default function ConfigPanel({
               >
                 <div
                   aria-hidden="true"
-                  className={`w-2 h-2 rounded-full ${local.style === s.id ? "bg-[var(--signal-creative)]" : "bg-white/20"}`}
+                  className={`mt-1 w-2 h-2 shrink-0 rounded-full ${local.style === s.id ? "bg-[var(--signal-creative)]" : "bg-white/20"}`}
                 />
                 <div>
                   <div
@@ -1592,6 +1627,22 @@ export default function ConfigPanel({
               </button>
             ))}
           </div>
+
+          {local.style === "custom" && (
+            <div className="mt-3">
+              <label htmlFor="config-custom-instructions" className="block text-xs text-[var(--text-secondary)] mb-1.5 font-semibold">
+                Custom Style Instructions
+              </label>
+              <textarea
+                id="config-custom-instructions"
+                value={local.customInstructions}
+                onChange={(e) => update({ customInstructions: e.target.value })}
+                rows={3}
+                placeholder="e.g., Start with an upbeat track, build energy toward the middle, end mellow..."
+                className="w-full bg-[var(--surface-base)] border border-white/15 rounded-lg p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none resize-none"
+              />
+            </div>
+          )}
         </div>
 
         {/* Sliders */}
@@ -1642,59 +1693,69 @@ export default function ConfigPanel({
           </div>
         </div>
 
-        <details
-          className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3"
-          open={
-            local.audioAnalysisMode !== "local" ||
-            local.style === "acoustic" ||
-            local.style === "custom"
-          }
-        >
-          <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[var(--text-secondary)]">
-            Advanced controls
-          </summary>
-          <div className="mt-3 space-y-5">
-            {local.modelMode === "manual" && <div>
-              <div className="text-[10px] text-[#AAA] mb-2">Audio analysis</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Audio analysis mode">
-                {ANALYSIS_MODES.map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    aria-pressed={local.audioAnalysisMode === mode.id}
-                    onClick={() => update({ audioAnalysisMode: mode.id })}
-                    className={`min-h-11 p-3 rounded-lg border text-left transition-all ${local.audioAnalysisMode === mode.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/15 hover:border-white/30"}`}
-                  >
-                    <div className="text-[10px] font-bold text-[#CCC]">{mode.label}</div>
-                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5 leading-snug">{mode.desc}</div>
-                  </button>
-                ))}
-              </div>
-            </div>}
-            <div>
-              <div className="text-[10px] text-[#AAA] mb-2">Other styles</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Other medley styles">
-                {STYLES.filter(
-                  (style) => !PRIMARY_STYLES.some((primary) => primary.id === style.id),
-                ).map((style) => (
-                  <button
-                    key={style.id}
-                    type="button"
-                    aria-pressed={local.style === style.id}
-                    onClick={() => update({ style: style.id })}
-                    className={`min-h-11 p-3 rounded-lg border text-left transition-all ${local.style === style.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/15 hover:border-white/30"}`}
-                  >
-                    <div className="text-[10px] font-bold text-[#CCC]">{style.label}</div>
-                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{style.desc}</div>
-                  </button>
-                ))}
-              </div>
+        {/* Studio Magic Transitions & Callback Finale */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.02] p-3 cursor-pointer hover:border-[var(--signal-creative)]/40 transition">
+            <input
+              type="checkbox"
+              checked={local.magicTransitions !== false}
+              onChange={(e) => update({ magicTransitions: e.target.checked })}
+              className="mt-0.5 accent-[var(--signal-creative)]"
+            />
+            <span className="text-xs">
+              <span className="block font-semibold text-white">
+                Studio Magic Transitions
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Auto-applies Baton Pass (Demucs 4-stem), Pivot Note, Ghost Room, and Tape Brake where they fit best.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.02] p-3 cursor-pointer hover:border-[var(--signal-creative)]/40 transition">
+            <input
+              type="checkbox"
+              checked={local.callbackFinale !== false}
+              onChange={(e) => update({ callbackFinale: e.target.checked })}
+              className="mt-0.5 accent-[var(--signal-creative)]"
+            />
+            <span className="text-xs">
+              <span className="block font-semibold text-white">
+                Callback Finale
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Weaves an isolated Demucs vocal/lead hook from your opening song back into the closing finale.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        {local.modelMode === "manual" && (
+          <details
+            className="mb-5 border border-[#222] bg-[#0A0A0A] rounded-lg p-3"
+            open={local.audioAnalysisMode !== "local"}
+          >
+            <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[var(--text-secondary)]">
+              Audio analysis permissions (Manual mode)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Audio analysis mode">
+              {ANALYSIS_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  aria-pressed={local.audioAnalysisMode === mode.id}
+                  onClick={() => update({ audioAnalysisMode: mode.id })}
+                  className={`min-h-11 p-3 rounded-lg border text-left transition-all ${local.audioAnalysisMode === mode.id ? "border-[var(--signal-creative)] bg-[var(--signal-creative)]/5" : "border-white/15 hover:border-white/30"}`}
+                >
+                  <div className="text-[10px] font-bold text-[#CCC]">{mode.label}</div>
+                  <div className="text-[10px] text-[var(--text-muted)] mt-0.5 leading-snug">{mode.desc}</div>
+                </button>
+              ))}
             </div>
-          </div>
-        </details>
+          </details>
+        )}
 
         <section
-          className="mb-5 rounded-lg border border-[#52E7F2]/15 bg-[#081014] p-3"
+          className="mb-2 rounded-lg border border-[#52E7F2]/15 bg-[#081014] p-3"
           aria-labelledby="taste-learning-heading"
         >
           <div
@@ -1703,10 +1764,8 @@ export default function ConfigPanel({
           >
             Learned taste
           </div>
-          <p className="mt-2 text-[10px] leading-5 text-[#A0AAAD]">
-            Only your explicit “Use as Final” and “Not My Taste” choices count.
-            Playing a draft or receiving an AI recommendation never teaches the
-            app a preference.
+          <p className="mt-2 text-xs leading-5 text-[#A0AAAD]">
+            Only your explicit “Use Draft as Final” and “Not My Taste” choices update your saved taste preferences.
           </p>
           {tasteState === "loading" ? (
             <p role="status" className="mt-3 text-[10px] text-[#768287]">
@@ -1734,14 +1793,13 @@ export default function ConfigPanel({
                   <div className="mt-1 text-[10px] text-[var(--text-muted)]">Rejected</div>
                 </div>
               </div>
-              <div className="mt-3 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                {tasteStatus.model.modelVersion}
-              </div>
-              <ul className="mt-2 space-y-1 text-[10px] leading-5 text-[#9BA6A9]">
-                {tasteStatus.model.explanations.map((explanation) => (
-                  <li key={explanation}>• {explanation}</li>
-                ))}
-              </ul>
+              {tasteStatus.model.explanations.length > 0 && (
+                <ul className="mt-2.5 space-y-1 text-[11px] leading-5 text-[#9BA6A9]">
+                  {tasteStatus.model.explanations.map((explanation) => (
+                    <li key={explanation}>• {explanation}</li>
+                  ))}
+                </ul>
+              )}
               <button
                 type="button"
                 onClick={resetTasteLearning}
@@ -1749,7 +1807,7 @@ export default function ConfigPanel({
                   tasteState === "resetting" ||
                   tasteStatus.model.activeEventCount === 0
                 }
-                className="mt-3 min-h-11 rounded-lg border border-rose-300/25 px-3 text-[10px] font-semibold uppercase tracking-wider text-rose-200 transition hover:bg-rose-300/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mt-3 min-h-11 rounded-lg border border-rose-300/25 px-3 text-xs font-semibold text-rose-200 transition hover:bg-rose-300/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {tasteState === "resetting"
                   ? "Resetting…"
@@ -1760,7 +1818,7 @@ export default function ConfigPanel({
           {tasteMessage && (
             <p
               role="status"
-              className={`mt-2 text-[10px] ${
+              className={`mt-2 text-xs ${
                 tasteState === "error" ? "text-red-300" : "text-emerald-300"
               }`}
             >
@@ -1768,23 +1826,6 @@ export default function ConfigPanel({
             </p>
           )}
         </section>
-
-        {/* Custom Instructions */}
-        {local.style === "custom" && (
-          <div className="mb-5">
-            <label htmlFor="config-custom-instructions" className="block text-[11px] uppercase tracking-widest text-[#999] mb-2 font-semibold">
-              Custom Instructions
-            </label>
-            <textarea
-              id="config-custom-instructions"
-              value={local.customInstructions}
-              onChange={(e) => update({ customInstructions: e.target.value })}
-              rows={3}
-              placeholder="e.g., Start with an upbeat track, build energy toward the middle, end mellow..."
-              className="w-full bg-[var(--surface-base)] border border-white/15 rounded-lg p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--signal-creative)]/60 focus:outline-none resize-none"
-            />
-          </div>
-        )}
 
         </div>
         <div className="shrink-0 border-t border-white/10 bg-[#131313] px-4 sm:px-6 py-3">

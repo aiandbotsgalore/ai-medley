@@ -33,6 +33,10 @@ try {
   assert.doesNotThrow(() =>
     assertLegalSessionTransition("generating_options", "validating_arrangement"),
   );
+  assert.doesNotThrow(
+    () => assertLegalSessionTransition("recoverable_error", "manual_review_required"),
+    "a recoverable error while earlier drafts exist must be able to open Candidate Review",
+  );
   assert.throws(
     () => assertLegalSessionTransition("musical_review", "finalizing"),
     /Illegal/,

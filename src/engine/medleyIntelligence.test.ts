@@ -414,4 +414,157 @@ const direct = scoreTempoCompatibility(100, 102);
 assert.equal(direct.tempoRelation, "direct");
 assert.ok(direct.score >= 0.9);
 
+// 5-track pairwise coverage guarantee: every directed pair (A -> B) across all
+// 20 ordered pairs must have at least one transition in transitionMatrixSummary.
+const fiveTrackLibrary = Array.from({ length: 5 }, (_, index) =>
+  buildTrackIntelligence({
+    trackId: `five_track_${index + 1}`,
+    filename: `five-track-${index + 1}.wav`,
+    analysis: {
+      source: "local-ffmpeg",
+      duration: 180 + index * 10,
+      meanVolumeDb: -20 + index,
+      maxVolumeDb: -2,
+      estimatedBpm: 96 + index * 5,
+      silence: [{ start: 0, end: 1, duration: 1 }],
+      energyCurve: [18, 28, 42, 60, 78, 86, 80, 68, 52, 36, 24, 16],
+      candidateSections: [
+        { start: 40, end: 80, energy: 78 },
+        { start: 105, end: 145, energy: 84 },
+      ],
+    },
+  }),
+);
+const fiveTrackDesign = buildMedleyDesignPayload({
+  tracks: fiveTrackLibrary,
+  userConstraints: { targetDurationMinutes: 8 },
+  maxTransitions: 32,
+});
+const fiveTrackIds = fiveTrackLibrary.map((track) => track.profile.trackId);
+const coveredDirectedPairs = new Set(
+  fiveTrackDesign.transitionMatrixSummary.map(
+    (item) => `${item.fromTrackId}->${item.toTrackId}`,
+  ),
+);
+assert.equal(
+  coveredDirectedPairs.size,
+  20,
+  "5-track design must cover all 20 ordered directed pairs",
+);
+for (const fromTrackId of fiveTrackIds) {
+  for (const toTrackId of fiveTrackIds) {
+    if (fromTrackId === toTrackId) continue;
+    assert.ok(
+      coveredDirectedPairs.has(`${fromTrackId}->${toTrackId}`),
+      `missing directed pair ${fromTrackId} -> ${toTrackId} in 5-track transitionMatrixSummary`,
+    );
+  }
+}
+
+// 18-track library with explicit openingTrackId (track #14) must still guarantee
+// a complete connected 18-track chain starting at openingTrackId within the budget.
+const eighteenTrackLibrary = Array.from({ length: 18 }, (_, index) =>
+  buildTrackIntelligence({
+    trackId: `big_track_${index + 1}`,
+    filename: `big-track-${index + 1}.wav`,
+    analysis: {
+      source: "local-ffmpeg",
+      duration: 150 + (index % 5) * 15,
+      meanVolumeDb: -16,
+      maxVolumeDb: -1,
+      estimatedBpm: 110 + (index % 6) * 4,
+      silence: [{ start: 0, end: 0.5, duration: 0.5 }],
+      energyCurve: [25, 45, 70, 82, 76, 64, 52, 40, 30, 22],
+      candidateSections: [
+        { start: 25, end: 65, energy: 75 },
+        { start: 85, end: 125, energy: 80 },
+      ],
+    },
+  }),
+);
+const chosenOpener = "big_track_14";
+const eighteenTrackDesign = buildMedleyDesignPayload({
+  tracks: eighteenTrackLibrary,
+  userConstraints: { targetDurationMinutes: 10, openingTrackId: chosenOpener },
+  maxTransitions: 85,
+});
+// Verify a complete 18-track path starting at chosenOpener exists in transitionMatrixSummary
+const adjacency = new Map<string, Set<string>>();
+for (const edge of eighteenTrackDesign.transitionMatrixSummary) {
+  if (!adjacency.has(edge.fromTrackId)) adjacency.set(edge.fromTrackId, new Set());
+  adjacency.get(edge.fromTrackId)!.add(edge.toTrackId);
+}
+const visited = new Set<string>([chosenOpener]);
+let cursor = chosenOpener;
+while (visited.size < 18) {
+  const next = [...(adjacency.get(cursor) ?? [])].find((id) => !visited.has(id));
+  if (!next) break;
+  visited.add(next);
+  cursor = next;
+}
+assert.equal(
+  visited.size,
+  18,
+  "18-track design with openingTrackId must preserve a complete 18-track connected path starting at openingTrackId",
+);
+
+// 7-track pairwise diversity + late-entry penalty regression:
+// When 7 tracks (42 directed pairs) run with maxTransitions = 32, every directed
+// pair must be covered AND extra diversity candidates (>42) must still be reserved
+// so tracks are never trapped on a single late-outro entry point.
+const sevenTrackLibrary = Array.from({ length: 7 }, (_, index) => {
+  const dur = 180 + index * 10;
+  return buildTrackIntelligence({
+    trackId: `seven_track_${index + 1}`,
+    filename: `seven-track-${index + 1}.wav`,
+    analysis: {
+      source: "local-ffmpeg",
+      duration: dur,
+      meanVolumeDb: -15,
+      maxVolumeDb: -1,
+      estimatedBpm: 118 + index,
+      silence: [{ start: 0, end: 0.4, duration: 0.4 }],
+      energyCurve: [58, 64, 68, 66, 62, 60, 64, 68, 72, 70],
+      candidateSections: [
+        { start: 0, end: 130, energy: 65 },
+        { start: 145, end: dur, energy: 72 },
+      ],
+    },
+  });
+});
+for (const ti of sevenTrackLibrary) {
+  const earlyScore = ti.sectionScores.find((s) => {
+    const sec = ti.sections.find((x) => x.sectionId === s.sectionId);
+    return sec && sec.startSec < ti.profile.durationSec * 0.5;
+  });
+  const lateScore = ti.sectionScores.find((s) => {
+    const sec = ti.sections.find((x) => x.sectionId === s.sectionId);
+    return sec && sec.startSec >= ti.profile.durationSec * 0.72;
+  });
+  if (earlyScore && lateScore) {
+    assert.ok(
+      earlyScore.scores.entryQuality > lateScore.scores.entryQuality,
+      "first-half section must outscore a >=72% late-outro section for entryQuality",
+    );
+  }
+}
+const sevenTrackDesign = buildMedleyDesignPayload({
+  tracks: sevenTrackLibrary,
+  userConstraints: {
+    targetDurationMinutes: 15,
+    openingTrackId: sevenTrackLibrary[1].profile.trackId,
+  },
+  maxTransitions: 32,
+});
+const sevenPairs = new Set(
+  sevenTrackDesign.transitionMatrixSummary.map(
+    (c) => `${c.fromTrackId}->${c.toTrackId}`,
+  ),
+);
+assert.equal(sevenPairs.size, 42, "all 42 directed pairs must be covered for 7 tracks");
+assert.ok(
+  sevenTrackDesign.transitionMatrixSummary.length > 42,
+  "7-track transitionMatrixSummary must reserve diversity headroom above 42 pairs",
+);
+
 console.log("medleyIntelligence tests passed");

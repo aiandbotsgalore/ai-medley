@@ -7,6 +7,7 @@ import {
   type TransitionPreviewQuality,
 } from "../types/specialistWorkflow";
 import { CORRECTION_POLICY_VERSION } from "./correctionPolicy";
+import { MEDLEY_QUALITY_THRESHOLDS } from "../shared/qualityThresholds";
 
 export const AUTOMATIC_GEMINI_MODELS = {
   arrangement: "gemini-3.1-pro-preview",
@@ -39,7 +40,10 @@ export const GeminiAudioReviewDecisionSchema = z.strictObject({
 
 export type GeminiAudioReviewDecision = z.infer<
   typeof GeminiAudioReviewDecisionSchema
->;
+> & {
+  readyToApproveProb?: number;
+  worstSeamSmoothness?: number;
+};
 
 type UploadedFile = {
   name?: string | null;
@@ -73,12 +77,16 @@ export type AudioReviewTransition = {
     | "silenceRatio"
     | "seamEnergyDip"
     | "loudnessJumpDb"
+    | "signedLoudnessDeltaDb"
     | "spectralShock"
     | "rhythmDiscontinuity"
     | "vocalCollisionRisk"
     | "vocalCollisionConfidence"
     | "plannedTimingDeltaSec"
-  >;
+  > & {
+    longestSilenceSec?: number;
+    hardFailures?: string[];
+  };
 };
 
 export type GeminiAudioReviewInput = {
@@ -429,6 +437,29 @@ export async function reviewCandidateAudioWithOpenRouter(
         lastEmptyAnswer = error;
         continue;
       }
+      if (parsed.approved) {
+        const floorIssues: string[] = [];
+        if (parsed.overallScore < MEDLEY_QUALITY_THRESHOLDS.minOverallScore) {
+          floorIssues.push(
+            `Overall medley score (${Math.round(parsed.overallScore)}) is below the ${MEDLEY_QUALITY_THRESHOLDS.minOverallScore} approval floor.`,
+          );
+        }
+        if (
+          parsed.transitionSmoothness <
+          MEDLEY_QUALITY_THRESHOLDS.minTransitionSmoothness
+        ) {
+          floorIssues.push(
+            `Transition smoothness (${Math.round(parsed.transitionSmoothness)}%) is below the ${MEDLEY_QUALITY_THRESHOLDS.minTransitionSmoothness}% approval floor.`,
+          );
+        }
+        if (floorIssues.length > 0) {
+          parsed = {
+            ...parsed,
+            approved: false,
+            blockingIssues: [...parsed.blockingIssues, ...floorIssues],
+          };
+        }
+      }
       return validateAudioReviewDecision(parsed, input.transitions);
     }
     if (lastEmptyAnswer instanceof OpenRouterAudioReviewError) throw lastEmptyAnswer;
@@ -443,8 +474,15 @@ export function toQualityReviewFromAudioDecision(input: {
   candidate: Pick<RenderCandidate, "candidateId" | "candidateVersion" | "arrangementVersion">;
   decision: GeminiAudioReviewDecision;
   model: string;
-  reviewSource?: "gemini_audio" | "openrouter_audio";
+  reviewSource?: "gemini_audio" | "openrouter_audio" | "gemini_decisions_audio";
+  seamScores?: QualityReview["seamScores"];
+  readyToApproveProb?: number;
+  worstSeamSmoothness?: number;
 }): QualityReview {
+  const readyToApproveProb =
+    input.readyToApproveProb ?? input.decision.readyToApproveProb;
+  const worstSeamSmoothness =
+    input.worstSeamSmoothness ?? input.decision.worstSeamSmoothness;
   return QualityReviewSchema.parse({
     schemaVersion: 1,
     reviewSource: input.reviewSource ?? "gemini_audio",
@@ -459,6 +497,15 @@ export function toQualityReviewFromAudioDecision(input: {
     overallScore: input.decision.overallScore,
     blockingIssues: input.decision.blockingIssues,
     warnings: input.decision.warnings,
+    ...(input.seamScores?.length ? { seamScores: input.seamScores } : {}),
+    ...(typeof readyToApproveProb === "number" &&
+    Number.isFinite(readyToApproveProb)
+      ? { readyToApproveProb }
+      : {}),
+    ...(typeof worstSeamSmoothness === "number" &&
+    Number.isFinite(worstSeamSmoothness)
+      ? { worstSeamSmoothness }
+      : {}),
     corrections: input.decision.corrections.map((correction) => ({
       transitionId: correction.transitionId,
       issue: correction.issue,
